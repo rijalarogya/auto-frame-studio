@@ -113,6 +113,7 @@ struct AutoFrameStudioApp: App {
 private struct CameraRequest: Equatable {
   let screen: AppScreen
   let enabled: Bool
+  let access: AVAuthorizationStatus
   let cameraID: String?
   let refresh: Int
 }
@@ -176,6 +177,7 @@ private struct RootStudioView: View {
           }
         )
         .onAppear { state.refreshDevices() }
+        .task(id: [state.cameraEnabled, state.microphoneEnabled]) { await state.requestInputs() }
 
       case .recording:
         VStack(spacing: 18) {
@@ -240,12 +242,10 @@ private struct RootStudioView: View {
         return
       }
       guard state.currentScreen == .setup else { return }
-      if state.preview.camera.denied && AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
-        state.previewRefresh += 1
-      }
+      state.refreshPermissions()
       if !state.picker.isPresenting && state.preview.accessChanged() { state.screenRefresh += 1 }
     }
-    .task(id: CameraRequest(screen: state.currentScreen, enabled: state.cameraEnabled, cameraID: state.cameraID, refresh: state.previewRefresh)) {
+    .task(id: CameraRequest(screen: state.currentScreen, enabled: state.cameraEnabled, access: state.cameraAccess, cameraID: state.cameraID, refresh: state.previewRefresh)) {
       await state.preview.showCamera(enabled: (state.currentScreen == .setup || state.currentScreen == .recording) && state.cameraEnabled,
                                      recording: state.currentScreen == .recording, deviceID: state.cameraID)
     }

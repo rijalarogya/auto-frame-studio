@@ -63,7 +63,13 @@ if found != expected: sys.exit('Unexpected app contents')
 PY
 sign=(-s - --timestamp=none)
 if [[ "$mode" == --candidate ]]; then sign=(-s "$identity" --timestamp); fi
-codesign --force --options runtime "${sign[@]}" "$app"
+# Hardened Runtime requires both grants before macOS can ask for consent.
+permissions="$work/Capture.plist"
+plutil -create xml1 "$permissions"
+for device in camera audio-input; do
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.device.$device bool true" "$permissions"
+done
+codesign --force --options runtime --entitlements "$permissions" "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
 ln -s /Applications "$root/Applications"
 dmg="$out/Auto-Frame-Studio-$version-arm64-$label.dmg"
@@ -82,6 +88,16 @@ hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg" -quie
 [[ "$(readlink "$mount/Applications")" == /Applications ]]
 ditto "$mount/$name.app" "$work/Installed.app"
 codesign --verify --deep --strict "$work/Installed.app"
+# Inspect the actual installed signature, after the final signing and disk image copy.
+codesign -d --entitlements - --xml "$work/Installed.app" > "$work/signed.plist"
+python3 - "$work/signed.plist" "$work/Installed.app/Contents/Info.plist" <<'PYTHON'
+import plistlib, sys
+from pathlib import Path
+signed, info = [plistlib.loads(Path(p).read_bytes()) for p in sys.argv[1:]]
+for device, usage in [('camera', 'NSCameraUsageDescription'), ('audio-input', 'NSMicrophoneUsageDescription')]:
+    if signed.get('com.apple.security.device.' + device) is not True or not info.get(usage, '').strip():
+        sys.exit('Missing permission in packaged app: ' + device)
+PYTHON
 cmp "$exe" "$work/Installed.app/Contents/MacOS/AutoFrameStudio"
 hdiutil detach "$mount" -quiet
 (cd "$out" && shasum -a 256 "$(basename "$dmg")" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)

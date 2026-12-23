@@ -155,9 +155,9 @@ cat > "$CONTENTS/Info.plist" <<PLIST
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.13.0</string>
+  <string>0.13.1</string>
   <key>CFBundleVersion</key>
-  <string>15</string>
+  <string>16</string>
   <key>LSMinimumSystemVersion</key>
   <string>15.0</string>
   <key>NSHighResolutionCapable</key>

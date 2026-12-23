@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import FrameCore
 import SwiftUI
 
@@ -342,7 +343,16 @@ private struct GuideHUDView: View {
           .buttonStyle(.plain).help("Back to setup")
       }
       Group {
-        if state.preview.screen.denied || state.preview.screen.error != nil {
+        if (state.cameraEnabled && state.cameraAccess != .authorized) ||
+           (state.microphoneEnabled && state.micAccess != .authorized) {
+          VStack(spacing: 6) {
+            Text(state.cameraEnabled && state.cameraAccess != .authorized
+                 ? "Camera access needed" : "Microphone access needed")
+              .font(.caption)
+            Button("Back to setup", action: onBack)
+              .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+          }
+        } else if state.preview.screen.denied || state.preview.screen.error != nil {
           VStack(spacing: 6) {
             if let message = state.statusMessage {
               Text(message).font(.caption).lineLimit(3).multilineTextAlignment(.center)

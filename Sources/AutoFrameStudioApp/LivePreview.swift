@@ -149,6 +149,8 @@ final class LivePreview {
     }
   }
 
+  func retryScreenAccess() { deniedWhileGranted = false }
+
   func accessChanged() -> Bool {
     // Only a real change in access can retry sharing on app activation.
     guard screen.denied, shared == nil, preflight(), !deniedWhileGranted else { return false }
@@ -190,16 +192,12 @@ final class LivePreview {
     camera.error = nil
     camera.denied = false
     guard enabled else { stopCamera(); return }
-    let allowed: Bool
-    switch AVCaptureDevice.authorizationStatus(for: .video) {
-    case .authorized: allowed = true
-    case .notDetermined: allowed = await AVCaptureDevice.requestAccess(for: .video)
-    default: allowed = false
-    }
-    guard !Task.isCancelled else { return }
-    guard allowed else {
+    let status = AVCaptureDevice.authorizationStatus(for: .video)
+    guard status == .authorized else {
+      stopCamera()
       camera.denied = true
-      camera.error = "Camera access is off"
+      camera.error = status == .restricted ? "Camera access is restricted on this Mac" :
+        (status == .notDetermined ? "Allow camera access" : "Camera access is off")
       return
     }
     let feed = PreviewFeed()

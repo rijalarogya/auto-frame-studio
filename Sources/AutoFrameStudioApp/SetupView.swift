@@ -4,6 +4,12 @@ import FrameCore
 import FrameEngine
 import SwiftUI
 
+private func openPrivacy(_ key: String) {
+  if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + key) {
+    NSWorkspace.shared.open(url)
+  }
+}
+
 struct SetupView: View {
   @Bindable var state: StudioState
   let onToggleGuide: () -> Void
@@ -103,6 +109,19 @@ struct SetupView: View {
               setting("Microphone", "mic", $state.microphoneEnabled)
               if state.microphoneEnabled {
                 devicePicker("Microphone", devices: state.microphones, selection: $state.microphoneID)
+                if state.micAccess != .authorized {
+                  switch state.micAccess {
+                  case .notDetermined:
+                    Button("Allow microphone") { Task { await state.requestInputs() } }
+                      .disabled(state.requestingMedia)
+                  case .restricted:
+                    Text("Microphone access is restricted. Turn off Microphone to continue.")
+                  default:
+                    Text("Allow access in Settings or turn off Microphone.")
+                      .fixedSize(horizontal: false, vertical: true)
+                    Button("Microphone settings") { openPrivacy("Microphone") }
+                  }
+                }
               }
               if state.preview.displayStandby {
                 setting("Record floating controls", "pip", $state.includeFloatingMonitor)
@@ -418,6 +437,17 @@ private struct PreviewSurface: View {
                     systemImage: window ? "macwindow" : "display")
             }
             .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+            .disabled(state.requestingMedia)
+            if source.denied && !state.preview.displayStandby {
+              if state.requestedScreen {
+                Button("Screen recording settings") { openPrivacy("ScreenCapture") }
+                Text("After allowing access, reopen the app if needed.")
+                  .font(.caption).frame(maxWidth: 240)
+              } else {
+                Button("Allow screen recording") { state.requestScreen() }
+                  .disabled(state.requestingMedia)
+              }
+            }
           }
           .multilineTextAlignment(.center).padding(8)
         }
@@ -430,15 +460,15 @@ private struct PreviewSurface: View {
           VStack(spacing: 10) {
             Text(error).multilineTextAlignment(.center).font(.callout)
             HStack {
-              Button("Retry") {
-                if camera { retryCamera() } else { state.screenRefresh += 1 }
-              }
-              if source.denied {
-                Button("Settings") {
-                  let key = camera ? "Camera" : "ScreenCapture"
-                  if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_" + key) {
-                    NSWorkspace.shared.open(url)
-                  }
+              if camera && state.cameraAccess == .notDetermined {
+                Button("Allow camera") { Task { await state.requestInputs() } }
+                  .disabled(state.requestingMedia)
+              } else {
+                Button("Retry") {
+                  if camera { retryCamera() } else { state.screenRefresh += 1 }
+                }
+                if source.denied {
+                  Button("Settings") { openPrivacy(camera ? "Camera" : "ScreenCapture") }
                 }
               }
             }
@@ -474,6 +504,7 @@ private struct PreviewSurface: View {
   }
 
   private func retryCamera() {
+    state.refreshPermissions()
     state.preview.stopCamera()
     state.previewRefresh += 1
   }

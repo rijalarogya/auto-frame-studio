@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import FrameEngine
 import Testing
@@ -31,6 +32,21 @@ struct ScreenAccessTests {
       #expect(route == (selection == .window(42, 57) ? .picked : .mismatch))
       for other: CaptureSource? in [crop, nil, .entireScreen] {
         #expect(ScreenAccess.route(granted: true, declined: false, selection: selection, source: other, displayID: 3) == .mismatch)
+      }
+    }
+  }
+}
+
+@Test func firstLaunchRequestsOnlyEnabledUndecidedInputs() {
+  for camera in [true, false] {
+    for microphone in [true, false] {
+      for video in [AVAuthorizationStatus.notDetermined, .denied, .restricted, .authorized] {
+        for audio in [AVAuthorizationStatus.notDetermined, .denied, .restricted, .authorized] {
+          let result = CapturePermissions.next(camera: camera, microphone: microphone, video: video, audio: audio)
+          let expected: AVMediaType? = camera && video == .notDetermined ? .video :
+            (microphone && audio == .notDetermined ? .audio : nil)
+          #expect(result == expected)
+        }
       }
     }
   }

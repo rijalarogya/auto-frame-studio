@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import FrameCore
 @preconcurrency import ScreenCaptureKit
@@ -121,5 +122,15 @@ public final class SharedCapture {
       if let stream { recorder.clearSharedPreview(stream, dropCachedFrame: true); try? await stream.stopCapture() }
       stream = nil
     }
+  }
+}
+
+/// Ask one question at a time, skipping disabled inputs and previous decisions.
+public enum CapturePermissions {
+  public static func next(camera: Bool, microphone: Bool,
+                          video: AVAuthorizationStatus, audio: AVAuthorizationStatus) -> AVMediaType? {
+    if camera && video == .notDetermined { return .video }
+    if microphone && audio == .notDetermined { return .audio }
+    return nil
   }
 }

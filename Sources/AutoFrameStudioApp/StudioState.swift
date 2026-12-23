@@ -19,6 +19,40 @@ final class StudioState {
   var openGuide: (() -> Void)?
   func chooseSource() { picker.present(for: self) }
 
+  var cameraAccess = AVCaptureDevice.authorizationStatus(for: .video)
+  var micAccess = AVCaptureDevice.authorizationStatus(for: .audio)
+  var requestingMedia = false
+  var requestedScreen = false
+
+  func refreshPermissions() {
+    cameraAccess = AVCaptureDevice.authorizationStatus(for: .video)
+    micAccess = AVCaptureDevice.authorizationStatus(for: .audio)
+  }
+
+  func requestInputs() async {
+    guard !requestingMedia else { return }
+    requestingMedia = true
+    defer { requestingMedia = false }
+    refreshPermissions()
+    // Recheck switches after each dialog. Never loop if a request returns undecided.
+    var asked = Set<AVMediaType>()
+    while currentScreen == .setup,
+          let kind = CapturePermissions.next(camera: cameraEnabled, microphone: microphoneEnabled,
+                                             video: cameraAccess, audio: micAccess),
+          asked.insert(kind).inserted {
+      _ = await AVCaptureDevice.requestAccess(for: kind)
+      refreshPermissions()
+    }
+  }
+
+  func requestScreen() {
+    requestedScreen = true
+    if CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() {
+      preview.retryScreenAccess()
+      screenRefresh += 1
+    }
+  }
+
   var previewRefresh = 0
   var screenRefresh = 0
   var cameraID: String? {
@@ -48,7 +82,8 @@ final class StudioState {
   var testZoom = 0
   var readyToRecord: Bool {
     (preview.screen.ready || preview.displayStandby) && preview.activeRegion == previewRegion
-      && previewRegion?.source != nil && (!cameraEnabled || preview.camera.ready)
+      && previewRegion?.source != nil && (!cameraEnabled || (cameraAccess == .authorized && preview.camera.ready))
+      && (!microphoneEnabled || micAccess == .authorized)
   }
 
   var isAdjustingScreenFraction = false

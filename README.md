@@ -2,7 +2,7 @@
 
 A free, lightweight screen recorder and video editor for Mac. Record your screen and camera together, zoom in on clicks, and add subtitles. Your recordings stay on your Mac. You don’t need an account.
 
-**[Download Auto Frame Studio for Mac · 0.13.0 · about 3 MB](https://github.com/rijalarogya/auto-frame-studio/releases/download/v0.13.0/Auto-Frame-Studio-0.13.0-arm64.dmg)**
+**[Download Auto Frame Studio for Mac · 0.13.1 · about 3 MB](https://github.com/rijalarogya/auto-frame-studio/releases/download/v0.13.1/Auto-Frame-Studio-0.13.1-arm64.dmg)**
 
 Apple silicon (M1 or newer) · macOS 15 or later · [First launch help](#install-on-your-mac) · [All releases](https://github.com/rijalarogya/auto-frame-studio/releases)
 
@@ -30,7 +30,10 @@ Want more room for the website? Move the divider before you record. The box chan
 1. Open the downloaded **.dmg** file. Drag **Auto Frame Studio** into **Applications**.
 2. Open the app from **Applications**. This build has no Apple Developer ID and hasn’t been notarized by Apple.
 3. If your Mac says it can’t verify the developer, check that you got the file from this project. If you trust it, go to **System Settings → Privacy & Security**, click **Open Anyway**, then confirm. A work or school Mac may block this step. If macOS reports damage or malware, stop. [Read Apple’s safety guide](https://support.apple.com/en-us/102445).
-4. Pick a screen or window when asked. If you need screen access, check **Privacy & Security → Screen & System Audio Recording**. Allow camera and microphone access if you want to use them. Reopen the app if macOS asks.
+4. Click **Allow** when your Mac asks about the camera and microphone. You can turn either one off in the app if you don’t need it.
+5. Click **Choose display** or **Choose window** to share just that source. For ongoing access, click **Allow screen recording** instead. If your Mac asks you to reopen the app, quit and open it from Applications.
+
+**Already clicked Don’t Allow?** Open **System Settings → Privacy & Security**. Check **Camera**, **Microphone** and **Screen & System Audio Recording** separately. Turn on Auto Frame Studio for the features you want. Sharing through the picker works without ongoing screen access.
 
 ## Choose what to record
 
