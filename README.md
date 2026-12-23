@@ -2,7 +2,7 @@
 
 A free, lightweight screen recorder and video editor for Mac. Record your screen and camera together, zoom in on clicks, and add subtitles. Your recordings stay on your Mac. You don’t need an account.
 
-**[Download Auto Frame Studio for Mac · 0.13.1 · about 3 MB](https://github.com/rijalarogya/auto-frame-studio/releases/download/v0.13.1/Auto-Frame-Studio-0.13.1-arm64.dmg)**
+**[Download Auto Frame Studio for Mac · 0.13.2 · about 3 MB](https://github.com/rijalarogya/auto-frame-studio/releases/download/v0.13.2/Auto-Frame-Studio-0.13.2-arm64.dmg)**
 
 Apple silicon (M1 or newer) · macOS 15 or later · [First launch help](#install-on-your-mac) · [All releases](https://github.com/rijalarogya/auto-frame-studio/releases)
 
@@ -14,7 +14,7 @@ Say you want to show a website in a video for phones. If you squeeze your whole 
 
 1. Choose **Vertical** for a tall video (9:16). Turn on **Camera**.
 2. Drag the white line in the preview. Try **60% screen** at the top and **40% camera** at the bottom.
-3. Choose **Auto Frame** and pick your display if asked. The green box matches the shape of the screen part of your video. Choose **Largest** to use as much room as possible.
+3. Choose **Auto Frame** and pick your display if asked. The green box matches the shape of the screen part of your video. The frame starts in the center. Drag **Move frame** on the floating panel to reposition it. Click the target icon to center it again. Choose **Largest** if you want more room and don’t mind the frame moving to one side.
 4. Move your browser into the box and resize it to fit. Check that the buttons you’ll click are inside. Click **Record**.
 
 ![Green outline on a Mac desktop with a small preview, frame size controls and Record button on the right](docs/images/guide.jpg)

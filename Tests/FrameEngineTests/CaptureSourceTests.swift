@@ -56,3 +56,29 @@ struct CaptureSourceTests {
     #expect(focus(3.6) == 0.5)
   }
 }
+
+@Test func autoFrameCropMatchesMacWindowAfterMoving() throws {
+  let layout = try FrameLayout(canvas: CGSize(width: 1920, height: 1080),
+                               orientation: .horizontal, screenFraction: 0.77)
+  for scale: CGFloat in [1, 2] {
+    let display = DisplayDescriptor(id: 1, name: "Test",
+      bounds: CGRect(x: -1512, y: -200, width: 1512, height: 982),
+      visibleBounds: CGRect(x: -1512, y: -167, width: 1512, height: 949),
+      scale: scale, isPrimary: false)
+    for x in [-2000, -756, 0] {
+      let geometry = try GuideOverlayGeometry.compute(layout: layout, display: display,
+        toolbarSize: CGSize(width: 264, height: 348), sizeOption: .centered,
+        preferredCenter: CGPoint(x: x, y: 270), alignToWindow: true)
+      let actual = try CaptureSource.autoFrame(geometry.guide).localRect(on: display)
+      let frame = AppKitCoordinateBridge.toAppKit(geometry.outlineFrame, primaryDisplayHeight: 982).integral
+      let opening = frame.insetBy(dx: geometry.outlineWidth, dy: geometry.outlineWidth)
+      #expect(actual == CGRect(x: opening.minX + 1512, y: 982 - opening.maxY + 200,
+                               width: opening.width, height: opening.height))
+      #expect(actual == geometry.sourceRect)
+      #expect(Int(geometry.capturePixels.width).isMultiple(of: 2))
+      #expect(Int(geometry.capturePixels.height).isMultiple(of: 2))
+      #expect(!geometry.toolbar.intersects(geometry.outlineFrame))
+      #expect(abs(geometry.guide.midX - CGFloat(x)) < 1 || x != -756)
+    }
+  }
+}

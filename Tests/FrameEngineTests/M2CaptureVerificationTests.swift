@@ -38,7 +38,9 @@ struct M2CaptureVerificationTests {
 
     for (name, orientation, canvas, fraction, display) in cases {
       let layout = try FrameLayout(canvas: canvas, orientation: orientation, screenFraction: fraction)
-      let geom = try GuideOverlayGeometry.compute(layout: layout, display: display)
+      let geom = try GuideOverlayGeometry.compute(layout: layout, display: display,
+        toolbarSize: CGSize(width: 264, height: 348), sizeOption: .centered,
+        preferredCenter: CGPoint(x: display.bounds.maxX, y: display.bounds.midY), alignToWindow: true)
       let url = tempDir.appendingPathComponent("\(name).mov")
 
       _ = try await SyntheticScreenRecorder.recordTestChartMovie(

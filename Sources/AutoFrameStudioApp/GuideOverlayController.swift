@@ -6,23 +6,20 @@ import SwiftUI
 /// Click-through AppKit view that renders the chartreuse Auto Frame outline strictly OUTSIDE
 /// the captured guide rectangle so no guide pixels ever enter ScreenCaptureKit output.
 private final class GuideOutlineView: NSView {
+  var opening: CGRect = .zero
   var outlineWidth: CGFloat = 3
-
-
   override var isOpaque: Bool { false }
 
   override func draw(_ dirtyRect: NSRect) {
-    NSColor.clear.setFill()
-    dirtyRect.fill()
-
-    let half = outlineWidth / 2
-    let strokeRect = bounds.insetBy(dx: half, dy: half)
-    let path = NSBezierPath(rect: strokeRect)
-    NSColor.black.withAlphaComponent(0.85).setStroke()
-    NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
-    path.lineWidth = outlineWidth - 1
-    NSColor(calibratedRed: 0.784, green: 0.914, blue: 0.290, alpha: 0.96).setStroke()
-    path.stroke()
+    NSGraphicsContext.current?.cgContext.clear(dirtyRect)
+    guard !opening.isEmpty else { return }
+    // Fill outside the exact capture opening. The enclosing window may have
+    // been rounded or repositioned by AppKit independently of the crop.
+    let ring = NSBezierPath(rect: opening.insetBy(dx: -outlineWidth, dy: -outlineWidth))
+    ring.append(NSBezierPath(rect: opening))
+    ring.windingRule = .evenOdd
+    NSColor(calibratedRed: 0.784, green: 0.914, blue: 0.290, alpha: 0.96).setFill()
+    ring.fill()
   }
 }
 
@@ -183,6 +180,7 @@ final class GuideOverlayController {
       state.preview.releaseSelection()
       state.screenRefresh += 1
     }
+    state.setAdjustingScreenFraction(false)
     state.isDesktopGuideVisible = false
     hudDisplayID = nil
     outlineWindow?.orderOut(nil)
@@ -235,10 +233,11 @@ final class GuideOverlayController {
     else { return }
 
     let outlineAppKit = AppKitCoordinateBridge.toAppKit(geom.outlineFrame, primaryDisplayHeight: primaryHeight)
-    // AppKit rounds panel coordinates. Round outward so the inside edge
-    // never lands on a captured pixel, even with a fractional divider.
+    // Only round the transparent window, never the capture opening.
     outlineWindow?.setFrame(outlineAppKit.integral, display: true, animate: false)
-    if let view = outlineWindow?.contentView as? GuideOutlineView {
+    if let window = outlineWindow, let view = window.contentView as? GuideOutlineView {
+      let guide = AppKitCoordinateBridge.toAppKit(geom.guide, primaryDisplayHeight: primaryHeight)
+      view.opening = view.convert(window.convertFromScreen(guide), from: nil)
       view.outlineWidth = geom.outlineWidth
       view.needsDisplay = true
     }
@@ -261,7 +260,7 @@ final class GuideOverlayController {
       } else {
         desiredHeight = geom.toolbar.height
       }
-      resolvedTopLeft.size = CGSize(width: geom.toolbar.width, height: desiredHeight)
+      resolvedTopLeft.size = CGSize(width: 244, height: desiredHeight)
       var hudAppKit = AppKitCoordinateBridge.toAppKit(resolvedTopLeft, primaryDisplayHeight: primaryHeight)
       let visibleAppKit = AppKitCoordinateBridge.toAppKit(geom.display.visibleBounds, primaryDisplayHeight: primaryHeight)
       hudAppKit.origin.y = max(visibleAppKit.minY + 8, hudAppKit.origin.y)
@@ -333,12 +332,44 @@ private struct GuideHUDView: View {
   @Bindable var state: StudioState
   let onBack: () -> Void
   let onRecord: () -> Void
+  @State private var dragOrigin: CGPoint?
+
+  private var moveFrame: some Gesture {
+    DragGesture(minimumDistance: 2, coordinateSpace: .global)
+      .onChanged { event in
+        if dragOrigin == nil, let guide = state.currentGuideGeometry?.guide {
+          dragOrigin = CGPoint(x: guide.midX, y: guide.midY)
+          state.setAdjustingScreenFraction(true)
+        }
+        guard let origin = dragOrigin else { return }
+        state.preferredGuideCenter = CGPoint(x: origin.x + event.translation.width,
+                                             y: origin.y + event.translation.height)
+      }
+      .onEnded { _ in
+        if let guide = state.currentGuideGeometry?.guide {
+          state.preferredGuideCenter = CGPoint(x: guide.midX, y: guide.midY)
+        }
+        dragOrigin = nil
+        state.setAdjustingScreenFraction(false)
+      }
+  }
 
   var body: some View {
     VStack(spacing: 10) {
       HStack {
-        Label("Auto Frame", systemImage: "viewfinder").font(.headline)
-        Spacer()
+        Label("Move frame", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+          .font(.headline)
+          .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+          .contentShape(Rectangle())
+          .gesture(moveFrame)
+          .help("Drag to move the green frame")
+        Button {
+          state.guideSizeOption = .centered
+          state.preferredGuideCenter = nil
+        } label: {
+          Image(systemName: "scope").frame(width: 24, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help("Center frame").accessibilityLabel("Center frame")
         Button(action: onBack) { Image(systemName: "xmark") }
           .buttonStyle(.plain).help("Back to setup")
       }

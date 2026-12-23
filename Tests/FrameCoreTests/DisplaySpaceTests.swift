@@ -178,3 +178,38 @@ struct DisplaySpaceTests {
     }
   }
 }
+
+@Test func centeredAndMovedGuidesUseTheSameDisplayCrop() throws {
+  for scale: CGFloat in [1, 1.5, 2] {
+    let display = DisplayDescriptor(id: 5, name: "Left", bounds: CGRect(x: -1280, y: -120, width: 1280, height: 800),
+      visibleBounds: CGRect(x: -1231, y: -90, width: 1231, height: 752), scale: scale, isPrimary: false)
+    for orientation in [Orientation.horizontal, .vertical] {
+      for camera in [false, true] {
+        for fraction: CGFloat in [0.25, 0.47, 0.60, 0.85] {
+          let canvas = orientation == .horizontal ? CGSize(width: 1920, height: 1080) : CGSize(width: 1080, height: 1920)
+          let layout = try FrameLayout(canvas: canvas, orientation: orientation, screenFraction: fraction, cameraEnabled: camera)
+          let initial = try GuideOverlayGeometry.compute(layout: layout, display: display, sizeOption: .centered)
+          #expect(abs(initial.guide.midX - display.visibleBounds.midX) < 0.001)
+          #expect(abs(initial.guide.midY - display.visibleBounds.midY) < 0.001)
+          for option in GuideSizeOption.allCases {
+            for x: CGFloat in [-3000, -600, 3000] {
+              let g = try GuideOverlayGeometry.compute(layout: layout, display: display, sizeOption: option,
+                preferredCenter: CGPoint(x: x, y: 800))
+              #expect(display.visibleBounds.contains(g.outlineFrame))
+              #expect(display.visibleBounds.contains(g.toolbar))
+              #expect(!g.toolbar.intersects(g.outlineFrame))
+              #expect(abs(g.guide.width / g.guide.height - layout.screen.width / layout.screen.height) < 1e-8)
+              let window = AppKitCoordinateBridge.toAppKit(g.outlineFrame, primaryDisplayHeight: 982).integral
+              let opening = AppKitCoordinateBridge.toAppKit(g.guide, primaryDisplayHeight: 982)
+              #expect(window.contains(opening))
+              #expect(abs(opening.minX - display.bounds.minX - g.sourceRect.minX) < 1e-6)
+              #expect(abs(982 - opening.maxY - display.bounds.minY - g.sourceRect.minY) < 1e-6)
+              #expect(abs(g.capturePixels.minX - g.sourceRect.minX * scale) < 1e-6)
+              if x > 0 { #expect(g.guide.midX >= display.visibleBounds.midX - 0.001) }
+            }
+          }
+        }
+      }
+    }
+  }
+}

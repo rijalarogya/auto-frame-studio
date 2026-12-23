@@ -53,7 +53,7 @@ public struct FrameLayout: Sendable {
   /// Work area excludes Dock and menu bar. Clearance includes the entire outline.
   public func placement(
     in work: CGRect, toolbar: CGSize, clearance: CGFloat = 6,
-    gap: CGFloat = 10, center: CGPoint? = nil
+    gap: CGFloat = 10, center: CGPoint? = nil, sizeOption: GuideSizeOption = .largest
   ) throws -> Placement {
     guard work.usable, CGRect(origin: .zero, size: toolbar).usable,
       clearance.isFinite, clearance >= 0, gap.isFinite, gap >= 0
@@ -69,29 +69,45 @@ public struct FrameLayout: Sendable {
     func clamp(_ value: CGFloat, _ minValue: CGFloat, _ maxValue: CGFloat) -> CGFloat {
       min(maxValue, max(minValue, value))
     }
+    // Decide the size first. A smaller frame can use space that was unavailable
+    // to the largest one, including the opposite side of the controls.
+    let sides: [CGRectEdge] = [.maxXEdge, .minXEdge, .minYEdge, .maxYEdge]
+    let rooms = sides.compactMap { side -> (CGRectEdge, CGRect)? in
+      let horizontal = side == .minXEdge || side == .maxXEdge
+      let reserved = (horizontal ? toolbar.width : toolbar.height) + gap
+      let room = safe.divided(atDistance: reserved, from: side).remainder
+      return room.usable ? (side, room) : nil
+    }
+    func fit(_ area: CGRect) -> CGFloat {
+      min(area.width / screen.width, area.height / screen.height)
+    }
+    guard let largest = rooms.map({ fit($0.1) }).max() else { throw FrameError.noRoom }
+    var scale = largest * sizeOption.scaleMultiplier
+    if sizeOption == .centered {
+      // Reserve equal margins on both sides of the center, whichever axis fits best.
+      let centered = rooms.map { _, room in
+        min((2 * room.width - safe.width) / screen.width,
+            (2 * room.height - safe.height) / screen.height)
+      }.max() ?? 0
+      if centered > 0 { scale = min(largest, centered) }
+    }
     var best: Placement?
     var distance = CGFloat.infinity
-    for side in [CGRectEdge.minYEdge, .maxXEdge, .minXEdge] {
-      let above = side == .minYEdge
-      let reserved = (above ? toolbar.height : toolbar.width) + gap
-      let room = safe.divided(atDistance: reserved, from: side).remainder
-      guard room.usable else { continue }
-      var frame = try guide(in: room)
+    for (side, room) in rooms where fit(room) >= scale {
+      var frame = CGRect(x: 0, y: 0, width: screen.width * scale, height: screen.height * scale)
       frame.origin = CGPoint(
         x: clamp(target.x - frame.width / 2, room.minX, room.maxX - frame.width),
         y: clamp(target.y - frame.height / 2, room.minY, room.maxY - frame.height))
       let delta = hypot(target.x - frame.midX, target.y - frame.midY)
-      if let previous = best?.guide,
-        previous.width > frame.width || (previous.width == frame.width && delta >= distance)
-      {
-        continue
+      guard delta < distance else { continue }
+      var x = clamp(frame.midX - toolbar.width / 2, safe.minX, safe.maxX - toolbar.width)
+      var y = min(frame.minY, safe.maxY - toolbar.height)
+      switch side {
+      case .minXEdge: x = frame.minX - gap - toolbar.width
+      case .maxXEdge: x = frame.maxX + gap
+      case .minYEdge: y = frame.minY - gap - toolbar.height
+      case .maxYEdge: y = frame.maxY + gap
       }
-      let x =
-        above
-        ? clamp(frame.midX - toolbar.width / 2, safe.minX, safe.maxX - toolbar.width)
-        : (side == .maxXEdge ? frame.maxX + gap : frame.minX - gap - toolbar.width)
-      let y =
-        above ? frame.minY - gap - toolbar.height : min(frame.minY, safe.maxY - toolbar.height)
       best = Placement(guide: frame, toolbar: CGRect(origin: CGPoint(x: x, y: y), size: toolbar))
       distance = delta
     }

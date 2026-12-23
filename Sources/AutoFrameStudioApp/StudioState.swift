@@ -81,7 +81,7 @@ final class StudioState {
   var showsClicks = true
   var testZoom = 0
   var readyToRecord: Bool {
-    (preview.screen.ready || preview.displayStandby) && preview.activeRegion == previewRegion
+    !isAdjustingScreenFraction && (preview.screen.ready || preview.displayStandby) && preview.activeRegion == previewRegion
       && previewRegion?.source != nil && (!cameraEnabled || (cameraAccess == .authorized && preview.camera.ready))
       && (!microphoneEnabled || micAccess == .authorized)
   }
@@ -160,8 +160,8 @@ final class StudioState {
       onGeometryChanged?()
     }
   }
-  var guideSizeOption: GuideSizeOption = .largest {
-    didSet { onGeometryChanged?() }
+  var guideSizeOption: GuideSizeOption = .centered {
+    didSet { preferredGuideCenter = nil }
   }
   var cameraEnabled: Bool = true {
     didSet {
@@ -204,7 +204,8 @@ final class StudioState {
   var displays: [DisplayDescriptor] = []
   var selectedDisplayID: UInt32 = 0 {
     didSet {
-      if oldValue != selectedDisplayID { setAdjustingScreenFraction(false) }
+      guard oldValue != selectedDisplayID else { return }
+      setAdjustingScreenFraction(false)
       preferredGuideCenter = nil
       onGeometryChanged?()
     }
@@ -275,8 +276,10 @@ final class StudioState {
     return try? GuideOverlayGeometry.compute(
       layout: layout,
       display: selectedDisplay,
+      toolbarSize: CGSize(width: 264, height: 348),
       sizeOption: guideSizeOption,
-      preferredCenter: preferredGuideCenter
+      preferredCenter: preferredGuideCenter,
+      alignToWindow: true
     )
   }
 

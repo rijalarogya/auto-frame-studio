@@ -243,7 +243,7 @@ final class LivePreview {
     }
     preparedDisplay?.close()
     preparedDisplay = nil
-    if !isResizingSameAutoFrame || shared == nil {
+    if !isResizingSameAutoFrame || shared == nil || activeRegion?.source != region?.source {
       screen.image = nil
     }
     screen.error = nil

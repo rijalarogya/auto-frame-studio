@@ -16,13 +16,14 @@ public enum CaptureMode: String, Codable, Sendable, CaseIterable {
 }
 
 public enum GuideSizeOption: String, Codable, Sendable, CaseIterable {
+  case centered
   case largest
   case medium
   case compact
 
   public var scaleMultiplier: CGFloat {
     switch self {
-    case .largest: 1.0
+    case .centered, .largest: 1.0
     case .medium: 0.85
     case .compact: 0.70
     }
@@ -30,6 +31,7 @@ public enum GuideSizeOption: String, Codable, Sendable, CaseIterable {
 
   public var displayName: String {
     switch self {
+    case .centered: "Centered"
     case .largest: "Largest"
     case .medium: "Medium (85%)"
     case .compact: "Compact (70%)"
@@ -144,7 +146,8 @@ public struct GuideOverlayGeometry: Equatable, Sendable {
     clearance: CGFloat = 8,
     gap: CGFloat = 14,
     sizeOption: GuideSizeOption = .largest,
-    preferredCenter: CGPoint? = nil
+    preferredCenter: CGPoint? = nil,
+    alignToWindow: Bool = false
   ) throws -> GuideOverlayGeometry {
     guard outlineWidth.isFinite && outlineWidth >= 0 else {
       throw FrameError.invalidArea
@@ -155,39 +158,26 @@ public struct GuideOverlayGeometry: Equatable, Sendable {
       toolbar: toolbarSize,
       clearance: effectiveClearance,
       gap: gap,
-      center: preferredCenter
+      center: preferredCenter, sizeOption: sizeOption
     )
 
     var guide = basePlacement.guide
-    let toolbar = basePlacement.toolbar
-
-    if sizeOption != .largest {
-      let factor = sizeOption.scaleMultiplier
-      let scaledWidth = guide.width * factor
-      let scaledHeight = guide.height * factor
-      let targetCenter = preferredCenter ?? CGPoint(x: guide.midX, y: guide.midY)
-      let clamped = clampedCenter(
-        targetCenter,
-        guideSize: CGSize(width: scaledWidth, height: scaledHeight),
-        in: display.visibleBounds,
-        clearance: effectiveClearance
-      )
-      guide = CGRect(
-        x: clamped.x - scaledWidth / 2,
-        y: clamped.y - scaledHeight / 2,
-        width: scaledWidth,
-        height: scaledHeight
-      )
-      // Ensure reduced guide still avoids overlapping the toolbar.
-      if guide.intersects(toolbar.insetBy(dx: -gap / 2, dy: -gap / 2)) {
-        guide = CGRect(
-          x: basePlacement.guide.midX - scaledWidth / 2,
-          y: basePlacement.guide.midY - scaledHeight / 2,
-          width: scaledWidth,
-          height: scaledHeight
-        )
+    if alignToWindow {
+      // AppKit places desktop windows on logical point boundaries. Quantize
+      // once here, before deriving the outline, stream crop and click map.
+      let safe = display.visibleBounds.insetBy(dx: effectiveClearance, dy: effectiveClearance)
+      let step: CGFloat = display.scale == 1 ? 2 : 1
+      func length(_ n: CGFloat, _ maxLength: CGFloat) -> CGFloat {
+        min((n / step).rounded(), (maxLength / step).rounded(.down)) * step
       }
+      let w = length(guide.width, safe.width)
+      let h = length(guide.height, safe.height)
+      guard w > 0, h > 0 else { throw FrameError.noRoom }
+      let x = min(floor(safe.maxX - w), max(ceil(safe.minX), (guide.midX - w / 2).rounded()))
+      let y = min(floor(safe.maxY - h), max(ceil(safe.minY), (guide.midY - h / 2).rounded()))
+      guide = CGRect(x: x, y: y, width: w, height: h)
     }
+    let toolbar = basePlacement.toolbar
 
     let outlineFrame = guide.insetBy(dx: -outlineWidth, dy: -outlineWidth)
     let sourceRect = try AppKitCoordinateBridge.displayLocalSourceRect(guide, in: display)

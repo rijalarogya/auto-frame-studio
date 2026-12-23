@@ -38,6 +38,7 @@ public final class SharedCapture {
   private let recorder: CaptureSessionController
   private var stream: SCStream?
   private var pending: Task<Void, Error>?
+  private var previewCrop: CGRect?
   private var closed = false
 
   public var isClosed: Bool { closed }
@@ -80,6 +81,13 @@ public final class SharedCapture {
       _ = await previous?.result
       try Task.checkCancellation()
       guard !self.closed else { throw CancellationError() }
+      // Moving a guide keeps the same buffer dimensions. Do not reuse pixels
+      // from the previous position for preview or static-source startup.
+      if let stream = self.stream, self.previewCrop != configuration.sourceRect {
+        self.recorder.clearSharedPreview(stream, dropCachedFrame: true)
+        self.hasDeliveredFrame = false
+      }
+      self.previewCrop = configuration.sourceRect
       if let stream = self.stream {
         try self.recorder.setSharedPreview(stream, output: output, initial: false)
         try await stream.updateConfiguration(configuration)
