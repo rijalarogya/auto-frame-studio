@@ -48,6 +48,47 @@ struct M4ZoomExportTests {
     #expect(normalScreenBytes != zoomedScreenBytes)
   }
 
+  @Test("Circle clips the camera, keeps the screen full and stays fixed during zoom")
+  func circleComposition() throws {
+    let renderer = SceneCompositor()
+    let source = CGRect(x: 0, y: 0, width: 320, height: 320)
+    let red = CIImage(color: .red).cropped(to: source)
+    let green = CIImage(color: .green).cropped(to: source)
+    for orientation in [Orientation.vertical, .horizontal] {
+      let size = orientation == .vertical ? CGSize(width: 180, height: 320) : CGSize(width: 320, height: 180)
+      let bubble = CameraBubble(size: 0.4).moved(by: CGSize(width: -999, height: 999), in: size)
+      let layout = try FrameLayout(canvas: size, orientation: orientation, screenFraction: 0.6, bubble: bubble)
+      #expect(layout.screen == CGRect(origin: .zero, size: size))
+      #expect(layout.camera == CGRect(x: 0, y: size.height - 72, width: 72, height: 72))
+      let off = try FrameLayout(canvas: size, orientation: orientation, screenFraction: 0.6,
+                                cameraEnabled: false, bubble: bubble)
+      #expect(off.camera == nil)
+      var transform = CameraTransform()
+      transform.bubble = bubble
+      let zoom = ScreenZoomCrop(normalizedRect: CGRect(x: 0, y: 0, width: 0.5, height: 0.5))
+      for crop in [ScreenZoomCrop.full, zoom] {
+        let spec = SceneRenderSpec(canvasSize: size, layout: layout, cameraTransform: transform, screenZoom: crop)
+        let result = try #require(renderer.renderCGImage(screenImage: red, cameraImage: green, spec: spec))
+        func pixel(_ x: CGFloat, _ y: CGFloat) throws -> [UInt8] {
+          pixelBytes(of: try #require(result.cropping(to: CGRect(x: x, y: y, width: 1, height: 1))))
+        }
+        #expect(try pixel(36, size.height - 36)[1] > 230)
+        #expect(try pixel(2, size.height - 3)[0] > 230)
+        #expect(try pixel(36, 36)[0] > 230)
+      }
+    }
+  }
+
+  @Test("Old camera settings keep split layout and new settings preserve the circle")
+  func savedCircle() throws {
+    let data = Data(#"{"mirrored":true,"scale":1,"panX":0,"panY":0}"#.utf8)
+    var transform = try JSONDecoder().decode(CameraTransform.self, from: data)
+    #expect(transform.bubble == nil)
+    transform.bubble = CameraBubble(size: 0.5, x: 0.3, y: 0.7)
+    let saved = try JSONEncoder().encode(transform)
+    #expect(try JSONDecoder().decode(CameraTransform.self, from: saved) == transform)
+  }
+
   private func pixelBytes(of image: CGImage) -> [UInt8] {
     let w = image.width
     let h = image.height

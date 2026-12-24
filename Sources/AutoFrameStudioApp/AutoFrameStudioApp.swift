@@ -84,6 +84,10 @@ struct AutoFrameStudioApp: App {
           .disabled(state.currentScreen != .setup)
       }
       CommandMenu("Recording") {
+        Button("Screen Recording Access…") { state.manageScreenAccess() }
+          .disabled(state.currentScreen != .setup || state.requestingMedia)
+        Divider()
+
         Button(state.isPaused ? "Resume Recording" : "Pause Recording") {
           appDelegate.onTogglePause?()
         }
@@ -309,7 +313,7 @@ private struct RootStudioView: View {
     let plan = RecordingPresentationPlan.make(
       source: source,
       isPicked: isPicked,
-      includeFloatingMonitor: state.includeFloatingMonitor,
+      includeFloatingMonitor: state.includeFloatingMonitor && !state.showsCircle,
       cameraEnabled: state.cameraEnabled,
       countdownSeconds: state.countdownSeconds,
       captureDisplay: region.display,
@@ -317,6 +321,7 @@ private struct RootStudioView: View {
     )
     let shared = state.preview.takeSelection()
     let canvas = state.canvasSize
+    let recordingCamera = state.recordingCamera
     let overlay = ensureOverlay()
     overlay.captureSetupWindowReference()
     let startedFromDesktopGuide = state.captureMode == .autoFrame && state.isDesktopGuideVisible
@@ -399,7 +404,7 @@ private struct RootStudioView: View {
           showsClicks: region.clicks,
           fps: 30,
           cameraEnabled: state.cameraEnabled,
-          cameraTransform: state.cameraTransform,
+          cameraTransform: recordingCamera,
           cameraDeviceID: state.cameraID,
           microphoneEnabled: state.microphoneEnabled,
           microphoneDeviceID: state.microphoneID,
@@ -797,7 +802,7 @@ private struct FloatingControls: View {
         let ratio = pane.width / max(1, pane.height)
         FramedCamera(image: image, state: state)
           .frame(width: min(244, 132 * ratio), height: min(132, 244 / ratio))
-          .clipShape(RoundedRectangle(cornerRadius: 10))
+          .clipShape(RoundedRectangle(cornerRadius: state.showsCircle ? 66 : 10))
           .overlay(MonitorHandle().help("Drag to move"))
       }
 

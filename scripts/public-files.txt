@@ -56,11 +56,14 @@ Tests/FrameEngineTests/RecorderRegressionTests.swift
 Tests/FrameEngineTests/RecordingLifecycleTests.swift
 Tests/FrameEngineTests/ScreenAccessTests.swift
 docs/RELEASE.md
+docs/images/auto-frame-controls.jpg
 docs/images/editor.jpg
 docs/images/export.jpg
 docs/images/guide.jpg
 docs/images/setup.jpg
 docs/images/subtitles.jpg
+docs/images/window-circle.png
+docs/images/window-split.png
 scripts/build-app.sh
 scripts/package.sh
 scripts/public-files.txt

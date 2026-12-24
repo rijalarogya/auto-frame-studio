@@ -176,7 +176,19 @@ public final class SceneCompositor: @unchecked Sendable {
     {
       let targetRect = spec.soloLayer == .camera ? canvasExtent : ciRect(fromTopLeft: camPane, canvasHeight: spec.canvasSize.height)
       let framed = placeCameraImage(camera, into: targetRect, transform: spec.cameraTransform)
-      canvas = framed.composited(over: canvas)
+      if spec.cameraTransform.bubble != nil && spec.soloLayer == nil {
+        let radius = targetRect.width / 2
+        let mask = CIFilter(name: "CIRadialGradient", parameters: [
+          "inputCenter": CIVector(x: targetRect.midX, y: targetRect.midY),
+          "inputRadius0": max(0, radius - 1), "inputRadius1": radius,
+          "inputColor0": CIColor.white, "inputColor1": CIColor.black
+        ])!.outputImage!.cropped(to: canvasExtent)
+        canvas = framed.applyingFilter("CIBlendWithMask", parameters: [
+          kCIInputBackgroundImageKey: canvas, kCIInputMaskImageKey: mask
+        ]).cropped(to: canvasExtent)
+      } else {
+        canvas = framed.composited(over: canvas)
+      }
     }
 
     // 3. Burn in captions on top of composed frame if active.

@@ -142,3 +142,27 @@ public enum CapturePermissions {
     return nil
   }
 }
+
+/// A cancelled sharing request can coexist with an ongoing macOS grant.
+/// Retry automatically only after a new grant, never on every app activation.
+public struct ScreenAccessState {
+  public private(set) var granted = false
+  public private(set) var declined = false
+
+  public init() {}
+
+  @discardableResult
+  public mutating func refresh(granted current: Bool) -> Bool {
+    let gained = current && !granted
+    granted = current
+    if !current { declined = false }
+    return gained
+  }
+
+  public mutating func directCaptureDeclined(granted: Bool) {
+    refresh(granted: granted)
+    declined = granted
+  }
+
+  public mutating func retry() { declined = false }
+}

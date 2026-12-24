@@ -562,9 +562,22 @@ struct EditorView: View {
     .background(AppTheme.sidebarBackground)
   }
 
+  private func circleControl(_ title: String, _ bubble: CameraBubble,
+                             _ key: WritableKeyPath<CameraBubble, CGFloat>,
+                             _ range: ClosedRange<CGFloat> = 0...1) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(title).font(.callout).foregroundStyle(AppTheme.textSecondary)
+      Slider(value: Binding(
+        get: { bubble[keyPath: key] },
+        set: { value in updateDoc(coalesce: true) { $0.cameraTransform.bubble?[keyPath: key] = value } }
+      ), in: range, onEditingChanged: handleSliderEditing)
+      .accessibilityLabel(title)
+    }
+  }
+
   private func layoutInspector(manifest: ProjectManifest, doc: EditorDocumentState) -> some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text("Recorded as \(manifest.capture.formatLabel) · \(Int((manifest.capture.screenFraction * 100).rounded()))% screen")
+      Text(doc.cameraTransform.bubble != nil ? "\(manifest.capture.formatLabel) · Circle camera" : "Recorded as \(manifest.capture.formatLabel) · \(Int((manifest.capture.screenFraction * 100).rounded()))% screen")
         .font(.system(size: 12))
         .foregroundStyle(AppTheme.textSecondary)
 
@@ -585,6 +598,12 @@ struct EditorView: View {
 
       if manifest.capture.cameraEnabled {
         Divider().overlay(AppTheme.border)
+        if let bubble = doc.cameraTransform.bubble {
+          circleControl("Circle size", bubble, \.size, 0.15...0.55)
+          circleControl("Move circle left or right", bubble, \.x)
+          circleControl("Move circle up or down", bubble, \.y)
+          Divider().overlay(AppTheme.border)
+        }
         Text("Camera framing")
           .font(.system(size: 13, weight: .semibold))
           .foregroundStyle(AppTheme.textPrimary)
@@ -634,6 +653,7 @@ struct EditorView: View {
         }
         Button {
           updateDoc {
+            if $0.cameraTransform.bubble != nil { $0.cameraTransform.bubble = CameraBubble() }
             $0.cameraTransform.panX = 0
             $0.cameraTransform.panY = 0
             $0.cameraTransform.scale = 1.0

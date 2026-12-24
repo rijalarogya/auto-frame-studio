@@ -51,3 +51,24 @@ struct ScreenAccessTests {
     }
   }
 }
+
+@Test func pickerFallbackDoesNotMeanPermissionWasRevoked() {
+  var access = ScreenAccessState()
+  access.directCaptureDeclined(granted: true)
+  #expect(access.granted)
+  let gained = access.refresh(granted: true)
+  #expect(!gained)
+  #expect(access.declined)
+  access.retry()
+  #expect(access.granted && !access.declined)
+}
+
+@Test func returningFromSettingsRefreshesOncePerNewGrant() {
+  var access = ScreenAccessState()
+  let changes = [false, true, true].map { access.refresh(granted: $0) }
+  #expect(changes == [false, true, false])
+  access.directCaptureDeclined(granted: true)
+  let afterDecline = [false, true, true].map { access.refresh(granted: $0) }
+  #expect(afterDecline == [false, true, false])
+  #expect(!access.declined)
+}

@@ -539,7 +539,8 @@ public final class ExportEngine: @unchecked Sendable {
       canvas: renderSize,
       orientation: manifest.capture.orientation,
       screenFraction: manifest.capture.screenFraction,
-      cameraEnabled: manifest.capture.cameraEnabled && compCameraTrack != nil
+      cameraEnabled: manifest.capture.cameraEnabled && compCameraTrack != nil,
+      bubble: manifest.cameraTransform.bubble
     )
 
     let screenClips = timeline.layers.clips(.screen, in: timeline)

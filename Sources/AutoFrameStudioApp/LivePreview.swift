@@ -118,7 +118,9 @@ final class LivePreview {
   var shared: SharedCapture?
   private var preparedDisplay: SharedCapture?
   var displayStandby = false
-  private var deniedWhileGranted = false
+  private(set) var needsSource = false
+  private var access = ScreenAccessState()
+  var canRetryDirectAccess: Bool { needsSource && shared == nil && access.granted }
   private let preflight: () -> Bool
 
   init(preflight: @escaping () -> Bool = CGPreflightScreenCaptureAccess) {
@@ -149,16 +151,17 @@ final class LivePreview {
     }
   }
 
-  func retryScreenAccess() { deniedWhileGranted = false }
+  func retryScreenAccess() { access.retry() }
 
   func accessChanged() -> Bool {
-    // Only a real change in access can retry sharing on app activation.
-    guard screen.denied, shared == nil, preflight(), !deniedWhileGranted else { return false }
-    return true
+    let gained = access.refresh(granted: preflight())
+    return gained && needsSource && shared == nil
   }
 
   private func offerPicker() {
-    screen.denied = true
+    needsSource = true
+    screen.image = nil
+    activeRegion = nil
     screen.error = "Select what to share"
     windows = []
   }
@@ -247,13 +250,13 @@ final class LivePreview {
       screen.image = nil
     }
     screen.error = nil
-    screen.denied = false
+    needsSource = false
     activeRegion = nil
     displayStandby = false
     guard let region else { windows = []; return }
     let granted = preflight()
-    if !granted { deniedWhileGranted = false }
-    let route = ScreenAccess.route(granted: granted, declined: deniedWhileGranted, selection: shared?.target,
+    access.refresh(granted: granted)
+    let route = ScreenAccess.route(granted: granted, declined: access.declined, selection: shared?.target,
       source: region.source, displayID: region.display.id)
     switch route {
     case .choose, .mismatch:
@@ -352,7 +355,7 @@ final class LivePreview {
       let failure = error as NSError
       let declined = failure.domain == SCStreamErrorDomain && failure.code == SCStreamError.Code.userDeclined.rawValue
       if declined || shared != nil {
-        if declined && shared == nil { deniedWhileGranted = preflight() }
+        if declined && shared == nil { access.directCaptureDeclined(granted: preflight()) }
         releaseSelection()
         offerPicker()
       } else {

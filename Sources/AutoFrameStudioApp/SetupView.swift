@@ -26,9 +26,9 @@ struct SetupView: View {
           .buttonStyle(.plain)
           Spacer()
           HStack(spacing: 3) {
-            sourceButton(.entireScreen, "display")
-            sourceButton(.window, "macwindow")
             sourceButton(.autoFrame, "viewfinder")
+            sourceButton(.window, "macwindow")
+            sourceButton(.entireScreen, "display")
           }
           .padding(4)
           .background(AppTheme.surface.opacity(0.65), in: RoundedRectangle(cornerRadius: 11))
@@ -64,7 +64,15 @@ struct SetupView: View {
               } else if state.captureMode == .entireScreen && state.displays.count == 1 {
                 rowLabel(state.selectedDisplay.name, "display").frame(maxWidth: .infinity, alignment: .leading)
               }
-              if state.captureMode == .window {
+              if state.showsCircle && (state.preview.needsSource || state.preview.displayStandby) {
+                Button(action: state.chooseSource) {
+                  let window = state.captureMode == .window
+                  Label(window ? "Choose window" : (state.preview.displayStandby ? "Change display" : "Choose display"),
+                        systemImage: window ? "macwindow" : "display").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+                .disabled(state.requestingMedia)
+              } else if state.captureMode == .window {
                 if state.preview.shared != nil {
                   Button(action: state.chooseSource) {
                     Label(state.selectedWindow?.name ?? "Change window", systemImage: "macwindow")
@@ -72,15 +80,47 @@ struct SetupView: View {
                   }
                   .buttonStyle(StudioSecondaryButtonStyle(compact: true))
                   .help("Change window")
-                } else if !state.preview.screen.denied {
+                } else if !state.preview.needsSource {
                   WindowPicker(state: state)
                 }
-              } else if state.displays.count > 1 && state.preview.shared == nil && !state.preview.screen.denied {
+              } else if state.displays.count > 1 && state.preview.shared == nil && !state.preview.needsSource {
                 Picker("Display", selection: $state.selectedDisplayID) {
                   ForEach(state.displays, id: \.id) { Text($0.name).tag($0.id) }
                 }
               }
-              if state.cameraEnabled {
+              if state.cameraEnabled && state.captureMode != .autoFrame {
+                HStack(spacing: 4) {
+                  ForEach([true, false], id: \.self) { circle in
+                    let selected = state.useCircle == circle
+                    Button { state.useCircle = circle } label: {
+                      Label(circle ? "Circle" : "Split", systemImage: circle ? "circle" :
+                        (state.orientation == .vertical ? "rectangle.split.1x2" : "rectangle.split.2x1"))
+                        .frame(maxWidth: .infinity, minHeight: 30)
+                        .foregroundStyle(selected ? AppTheme.accent : AppTheme.textSecondary)
+                        .background(selected ? AppTheme.accentMuted : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                  }
+                }
+                .padding(4)
+                .background(AppTheme.windowBackground, in: RoundedRectangle(cornerRadius: 10))
+              }
+              if state.showsCircle {
+                VStack(spacing: 6) {
+                  HStack {
+                    Text("Circle size")
+                    Spacer()
+                    Text(state.bubble.size, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                  }
+                  Slider(value: $state.bubble.size, in: 0.15...0.55)
+                    .tint(AppTheme.accent)
+                    .accessibilityLabel("Circle size")
+                  Text("Drag the circle in the preview to move it.")
+                    .font(.caption).foregroundStyle(AppTheme.textSecondary)
+                }
+              } else if state.cameraEnabled {
                 VStack(spacing: 6) {
                   HStack {
                     let percent = Int((state.screenFraction * 100).rounded())
@@ -105,6 +145,13 @@ struct SetupView: View {
               setting("Camera", "video", $state.cameraEnabled)
               if state.cameraEnabled {
                 devicePicker("Camera", devices: state.cameras, selection: $state.cameraID)
+                if state.showsCircle, let error = state.preview.camera.error {
+                  Text(error).font(.caption)
+                  Button(state.preview.camera.denied ? "Camera settings" : "Restart camera") {
+                    if state.preview.camera.denied { openPrivacy("Camera") }
+                    else { state.previewRefresh += 1 }
+                  }
+                }
               }
               setting("Microphone", "mic", $state.microphoneEnabled)
               if state.microphoneEnabled {
@@ -123,7 +170,7 @@ struct SetupView: View {
                   }
                 }
               }
-              if state.preview.displayStandby {
+              if state.preview.displayStandby && !state.showsCircle {
                 setting("Record floating controls", "pip", $state.includeFloatingMonitor)
                   .help("The system picker includes windows on the captured display. Leave off for a clean screen (controls live in ● REC in the menu bar, your other display if connected, or the Dock).")
               }
@@ -217,11 +264,12 @@ struct SetupView: View {
       state.statusMessage = nil
       state.captureMode = mode
       if mode == .autoFrame { onToggleGuide() }
-      else if state.preview.screen.denied || state.preview.shared != nil { state.chooseSource() }
+      else if state.preview.needsSource || state.preview.shared != nil { state.chooseSource() }
       else if mode == .window { state.screenRefresh += 1 }
     } label: {
       HStack(spacing: 7) {
         Image(systemName: symbol)
+          .foregroundStyle(mode == .autoFrame || selected ? AppTheme.accent : AppTheme.textSecondary)
         Text(mode.displayName)
       }
       .font(.system(size: 12, weight: .semibold))
@@ -336,6 +384,7 @@ private struct WindowPicker: View {
 struct CompositionPreview: View {
   @Bindable var state: StudioState
   var compact = false
+  @State private var dragStart: CameraBubble?
 
   var body: some View {
     GeometryReader { proxy in
@@ -346,7 +395,24 @@ struct CompositionPreview: View {
       if let layout = state.currentLayout {
         ZStack(alignment: .topLeading) {
           pane(state.preview.screen, rect: layout.screen, scale: scale, camera: false)
-          if let camera = layout.camera {
+          if let camera = layout.camera, state.showsCircle {
+            Color.clear.overlay {
+              PreviewSurface(source: state.preview.camera, camera: true, compact: true, state: state)
+                .allowsHitTesting(false)
+            }
+              .frame(width: camera.width * scale, height: camera.height * scale)
+              .clipShape(Circle())
+              .contentShape(Circle())
+              .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("canvas"))
+                .onChanged { event in
+                  let start = dragStart ?? state.bubble
+                  dragStart = start
+                  state.bubble = start.moved(by: event.translation, in: CGSize(width: width, height: height))
+                }
+                .onEnded { _ in dragStart = nil })
+              .help("Drag to move the camera")
+              .offset(x: camera.minX * scale, y: camera.minY * scale)
+          } else if let camera = layout.camera {
             pane(state.preview.camera, rect: camera, scale: scale, camera: true)
             if !compact {
               let vertical = state.orientation == .vertical
@@ -420,7 +486,7 @@ private struct PreviewSurface: View {
             screen(image, size: geo.size)
           }
         }
-      } else if !camera && (source.denied || state.preview.displayStandby) {
+      } else if !camera && (state.preview.needsSource || state.preview.displayStandby) {
         if compact {
           Image(systemName: "display")
         } else {
@@ -432,21 +498,20 @@ private struct PreviewSurface: View {
                 .font(.callout).foregroundStyle(AppTheme.textSecondary)
                 .frame(maxWidth: 340)
             }
-            Button(action: state.chooseSource) {
-              Label(window ? "Choose window" : (state.preview.displayStandby ? "Change display" : "Choose display"),
-                    systemImage: window ? "macwindow" : "display")
-            }
-            .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-            .disabled(state.requestingMedia)
-            if source.denied && !state.preview.displayStandby {
-              if state.requestedScreen {
-                Button("Screen recording settings") { openPrivacy("ScreenCapture") }
-                Text("After allowing access, reopen the app if needed.")
-                  .font(.caption).frame(maxWidth: 240)
-              } else {
-                Button("Allow screen recording") { state.requestScreen() }
-                  .disabled(state.requestingMedia)
+            if !state.showsCircle {
+              Button(action: state.chooseSource) {
+                Label(window ? "Choose window" : (state.preview.displayStandby ? "Change display" : "Choose display"),
+                      systemImage: window ? "macwindow" : "display")
               }
+              .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+              .disabled(state.requestingMedia)
+            } else if !state.preview.displayStandby {
+              Image(systemName: window ? "macwindow" : "display")
+                .font(.title).foregroundStyle(AppTheme.textSecondary)
+            }
+            if state.preview.canRetryDirectAccess {
+              Button("Retry preview") { state.retryScreenPreview() }
+                .disabled(state.requestingMedia)
             }
           }
           .multilineTextAlignment(.center).padding(8)
@@ -454,7 +519,7 @@ private struct PreviewSurface: View {
       } else if let error = source.error {
         if compact {
           Image(systemName: camera ? "video.slash" : "display").help(error)
-        } else if !camera && state.captureMode == .window && state.selectedWindow == nil && !state.preview.windows.isEmpty && !source.denied {
+        } else if !camera && state.captureMode == .window && state.selectedWindow == nil && !state.preview.windows.isEmpty && !state.preview.needsSource {
           WindowPicker(state: state).frame(maxWidth: 250).padding(14)
         } else {
           VStack(spacing: 10) {
@@ -467,8 +532,8 @@ private struct PreviewSurface: View {
                 Button("Retry") {
                   if camera { retryCamera() } else { state.screenRefresh += 1 }
                 }
-                if source.denied {
-                  Button("Settings") { openPrivacy(camera ? "Camera" : "ScreenCapture") }
+                if camera && source.denied {
+                  Button("Settings") { openPrivacy("Camera") }
                 }
               }
             }
@@ -482,7 +547,7 @@ private struct PreviewSurface: View {
   }
 
   private var standbyControlMessage: String {
-    if state.includeFloatingMonitor {
+    if state.includeFloatingMonitor && !state.showsCircle {
       return "Floating camera and stop controls will stay on screen and appear in the recording."
     }
     if state.displays.count > 1 {

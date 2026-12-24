@@ -19,7 +19,7 @@ public struct FrameLayout: Sendable {
 
   public init(
     canvas: CGSize, orientation: Orientation, screenFraction: CGFloat,
-    cameraEnabled: Bool = true
+    cameraEnabled: Bool = true, bubble: CameraBubble? = nil
   ) throws {
     let full = CGRect(origin: .zero, size: canvas)
     guard full.usable, canvas.width.rounded() == canvas.width,
@@ -28,6 +28,11 @@ public struct FrameLayout: Sendable {
     guard cameraEnabled else {
       screen = full
       camera = nil
+      return
+    }
+    if let bubble {
+      screen = full
+      camera = bubble.frame(in: canvas)
       return
     }
     let length = orientation == .vertical ? full.height : full.width

@@ -13,7 +13,35 @@ public struct PauseRange: Codable, Equatable, Sendable {
   public var duration: Double { max(0, endSeconds - startSeconds) }
 }
 
+/// Position within the available travel, so resizing keeps a corner anchored.
+public struct CameraBubble: Codable, Equatable, Sendable {
+  public var size: CGFloat
+  public var x: CGFloat
+  public var y: CGFloat
+
+  public init(size: CGFloat = 0.28, x: CGFloat = 0.95, y: CGFloat = 0.96) {
+    self.size = size
+    self.x = x
+    self.y = y
+  }
+
+  public func frame(in canvas: CGSize) -> CGRect {
+    let diameter = min(canvas.width, canvas.height) * min(0.55, max(0.15, size))
+    return CGRect(x: (canvas.width - diameter) * min(1, max(0, x)),
+                  y: (canvas.height - diameter) * min(1, max(0, y)),
+                  width: diameter, height: diameter)
+  }
+
+  public func moved(by delta: CGSize, in canvas: CGSize) -> Self {
+    let rect = frame(in: canvas)
+    return Self(size: size,
+      x: min(1, max(0, (rect.minX + delta.width) / max(1, canvas.width - rect.width))),
+      y: min(1, max(0, (rect.minY + delta.height) / max(1, canvas.height - rect.height))))
+  }
+}
+
 public struct CameraTransform: Codable, Equatable, Sendable {
+  public var bubble: CameraBubble?
   public var mirrored: Bool
   /// Scale multiplier >= 1.0 (1.0 = cover-fill camera pane).
   public var scale: CGFloat

@@ -383,7 +383,7 @@ private struct GuideHUDView: View {
             Button("Back to setup", action: onBack)
               .buttonStyle(StudioSecondaryButtonStyle(compact: true))
           }
-        } else if state.preview.screen.denied || state.preview.screen.error != nil {
+        } else if state.preview.needsSource || state.preview.screen.error != nil {
           VStack(spacing: 6) {
             if let message = state.statusMessage {
               Text(message).font(.caption).lineLimit(3).multilineTextAlignment(.center)
@@ -432,7 +432,7 @@ private struct GuideHUDView: View {
         Spacer()
         Toggle("Zoom on click", isOn: $state.zoomOnClick).toggleStyle(StudioSwitch(label: false)).controlSize(.small)
       }
-      if let message = state.statusMessage, !(state.preview.screen.denied || state.preview.screen.error != nil) {
+      if let message = state.statusMessage, !(state.preview.needsSource || state.preview.screen.error != nil) {
         Text(message)
           .font(.caption)
           .foregroundStyle(AppTheme.warning)

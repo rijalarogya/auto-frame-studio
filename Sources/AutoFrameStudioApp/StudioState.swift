@@ -22,7 +22,6 @@ final class StudioState {
   var cameraAccess = AVCaptureDevice.authorizationStatus(for: .video)
   var micAccess = AVCaptureDevice.authorizationStatus(for: .audio)
   var requestingMedia = false
-  var requestedScreen = false
 
   func refreshPermissions() {
     cameraAccess = AVCaptureDevice.authorizationStatus(for: .video)
@@ -45,11 +44,19 @@ final class StudioState {
     }
   }
 
-  func requestScreen() {
-    requestedScreen = true
-    if CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() {
-      preview.retryScreenAccess()
-      screenRefresh += 1
+  func retryScreenPreview() {
+    guard preview.shared == nil else { return }
+    preview.retryScreenAccess()
+    screenRefresh += 1
+  }
+
+  func manageScreenAccess() {
+    if !CGPreflightScreenCaptureAccess(), CGRequestScreenCaptureAccess() {
+      if preview.needsSource { retryScreenPreview() }
+      return
+    }
+    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+      NSWorkspace.shared.open(url)
     }
   }
 
@@ -170,6 +177,14 @@ final class StudioState {
     }
   }
   var cameraTransform = CameraTransform()
+  var useCircle = true
+  var bubble = CameraBubble()
+  var showsCircle: Bool { cameraEnabled && captureMode != .autoFrame && useCircle }
+  var recordingCamera: CameraTransform {
+    var transform = cameraTransform
+    transform.bubble = showsCircle ? bubble : nil
+    return transform
+  }
   // Remembered independently per orientation, default off for precise framing.
   var verticalZoomOnClick = UserDefaults.standard.bool(forKey: "verticalClickZoom") {
     didSet { UserDefaults.standard.set(verticalZoomOnClick, forKey: "verticalClickZoom") }
@@ -267,7 +282,7 @@ final class StudioState {
       canvas: canvasSize,
       orientation: orientation,
       screenFraction: screenFraction,
-      cameraEnabled: cameraEnabled
+      cameraEnabled: cameraEnabled, bubble: recordingCamera.bubble
     )
   }
 

@@ -1,29 +1,32 @@
 # Auto Frame Studio
 
-A free, lightweight screen recorder and video editor for Mac. Record your screen and camera together, zoom in on clicks, and add subtitles. Your recordings stay on your Mac. You don’t need an account.
+**Auto Frame draws a green box on your Mac so you can see exactly what will fit in your video.** Put a website inside the box, add your camera below it, and record a tutorial that’s easy to follow on a phone.
 
-**[Download Auto Frame Studio for Mac · 0.13.2 · about 3 MB](https://github.com/rijalarogya/auto-frame-studio/releases/download/v0.13.2/Auto-Frame-Studio-0.13.2-arm64.dmg)**
+Auto Frame Studio is a free, lightweight, open-source Mac app. Record your screen, zoom in on clicks, cut mistakes and add subtitles. Your recordings stay on your Mac. You don’t need an account.
+
+**[Download Auto Frame Studio for Mac · 0.14.0 · about 3 MB](https://github.com/rijalarogya/auto-frame-studio/releases/download/v0.14.0/Auto-Frame-Studio-0.14.0-arm64.dmg)**
 
 Apple silicon (M1 or newer) · macOS 15 or later · [First launch help](#install-on-your-mac) · [All releases](https://github.com/rijalarogya/auto-frame-studio/releases)
 
-Apple hasn’t verified this community build. You may see a warning the first time you open it.
+Apple hasn’t verified this community build. You may see a warning the first time you open it. [See what’s new in 0.14.0](https://github.com/rijalarogya/auto-frame-studio/releases/tag/v0.14.0).
 
 ## How Auto Frame works
 
-Say you want to show a website in a video for phones. If you squeeze your whole desktop into the top half of the video, the text can be tiny. **Auto Frame draws a green box on your desktop** so you can see exactly where to put the website.
-
-1. Choose **Vertical** for a tall video (9:16). Turn on **Camera**.
-2. Drag the white line in the preview. Try **60% screen** at the top and **40% camera** at the bottom.
-3. Choose **Auto Frame** and pick your display if asked. The green box matches the shape of the screen part of your video. The frame starts in the center. Drag **Move frame** on the floating panel to reposition it. Click the target icon to center it again. Choose **Largest** if you want more room and don’t mind the frame moving to one side.
-4. Move your browser into the box and resize it to fit. Check that the buttons you’ll click are inside. Click **Record**.
+A whole desktop can be hard to read on a phone. With Auto Frame, you choose how much room your face needs. The green box changes shape to fit the space left for your screen.
 
 ![Green outline on a Mac desktop with a small preview, frame size controls and Record button on the right](docs/images/guide.jpg)
 
-The green line stays out of the video. Anything that appears **inside** it can show up, even a notification. The box stays in place if you move your browser away.
+1. Choose **Vertical** for a phone video (9:16) or **Horizontal** for a wide video (16:9). Turn on **Camera** if you want to appear in the video.
+2. Drag the white divider in the preview. Try **60% screen** and **40% camera**. Your camera goes below the screen in a vertical video or to its right in a wide one.
+3. Click **Auto Frame** and choose a display if asked. The setup window moves out of the way so you can see the green box on your desktop.
+4. Drag **Move frame** on the floating panel to place the box. Click the target icon to center it again. Choose **Largest** for more room.
+5. Resize your browser to fit inside the box. Check that the buttons you’ll click are inside, then click **Record**.
 
-Want more room for the website? Move the divider before you record. The box changes shape to match, so you won’t have to crop the edges later. Choose **Horizontal** for a wide video (16:9) with your camera on the right. Turn the camera off to give the screen the whole video.
+<img src="docs/images/auto-frame-controls.jpg" width="280" alt="Floating Auto Frame panel with Move frame, the center button, a 9:16 preview, Zoom on click and Record">
 
-![Vertical setup with the screen above the camera, a 60/40 divider and Zoom on click set to 1.6×](docs/images/setup.jpg)
+**Need to get back to setup?** Click **×** in the top right of the floating Auto Frame panel. You may need to choose your display again.
+
+The green line stays out of your video. The box stays in place even if you move your browser. Anything that appears inside it, including a notification, can show up in the recording.
 
 ## Install on your Mac
 
@@ -31,7 +34,7 @@ Want more room for the website? Move the divider before you record. The box chan
 2. Open the app from **Applications**. This build has no Apple Developer ID and hasn’t been notarized by Apple.
 3. If your Mac says it can’t verify the developer, check that you got the file from this project. If you trust it, go to **System Settings → Privacy & Security**, click **Open Anyway**, then confirm. A work or school Mac may block this step. If macOS reports damage or malware, stop. [Read Apple’s safety guide](https://support.apple.com/en-us/102445).
 4. Click **Allow** when your Mac asks about the camera and microphone. You can turn either one off in the app if you don’t need it.
-5. Click **Choose display** or **Choose window** to share just that source. For ongoing access, click **Allow screen recording** instead. If your Mac asks you to reopen the app, quit and open it from Applications.
+5. Click **Choose display** or **Choose window** to share just that source. To manage ongoing access, open **Recording → Screen Recording Access** in the menu bar. If your Mac asks you to reopen the app, quit and open it from Applications.
 
 **Already clicked Don’t Allow?** Open **System Settings → Privacy & Security**. Check **Camera**, **Microphone** and **Screen & System Audio Recording** separately. Turn on Auto Frame Studio for the features you want. Sharing through the picker works without ongoing screen access.
 
@@ -43,16 +46,29 @@ Want more room for the website? Move the divider before you record. The box chan
 | **Window** | Show one app window. Pick it with **Choose window**. |
 | **Entire screen** | Switch between apps during a demo. Pick a display with **Choose display**. |
 
-A whole screen or window may leave space around the picture to keep all four edges in view.
+### Circle or Split?
 
-Turn on **Microphone** for your voice and **System audio** for sounds from your Mac. Use **+** or **−** on the camera preview to zoom. Drag your picture to center yourself. Set a countdown and click **Start recording**.
+When you record a **Window** or the **Entire screen**, turn on **Camera** to choose a layout. Both work in vertical and horizontal videos. Here’s the same Chrome window in each layout.
+
+| Circle | Split |
+| --- | --- |
+| ![A 28% camera circle at the bottom right of a vertical SortLens demo](docs/images/window-circle.png) | ![The same SortLens window above the camera in a 60% screen and 40% camera split](docs/images/window-split.png) |
+| Drag your face out of the way of a button. Adjust **Circle size** from 15% to 55%. | Give your camera its own space. Drag the white divider to change how much of the video each part gets. |
+
+In **Circle**, the whole window stays visible, so a wide page can leave space above and below it. You can put your camera in that space. In **Split**, use **+** or **−** to zoom your camera and drag your picture to center yourself.
+
+**Want viewers to read a small part of the page?** Choose [Auto Frame](#how-auto-frame-works) and fit that part inside the green box.
+
+### Choose what people hear
+
+Turn on **Microphone** for your voice and **System audio** for sounds from your Mac. You can turn off the camera and still narrate, or keep the camera on and mute the mic. Set a countdown and click **Start recording**.
 
 Drag the camera thumbnail to move the pause and stop buttons. When you share a whole display, look for **● REC** in the menu bar. This keeps the controls out of your video. Click the Dock icon to bring them back. Floating controls on a shared display can appear in the recording.
 
 ## Help viewers follow your clicks
 
 - **Show pointer** lets people see your cursor. **Highlight clicks** adds a short glow where you click.
-- **Zoom on click** brings a small button or menu closer. Try **1.6×** and press the little play button beside the slider to see how it feels.
+- **Zoom on click** brings a small button or menu closer. Your camera circle stays in place while the screen zooms. Try **1.6×** and press the little play button beside the slider to see how it feels.
 - After recording, select a block on the **Zoom** row. Change how far it zooms and how fast it moves. Turn off **Follow pointer** to stay on one spot. To add a zoom anywhere, pause there and choose **Add zoom at playhead**.
 
 Click effects save the time and place of clicks inside the recorded area. Click zoom also saves up to 1.6 seconds of pointer movement after each click.
@@ -64,6 +80,8 @@ The blue row is your screen. The green row is your camera. Keep them **Linked** 
 ![Wide video with screen and camera side by side, separate timeline rows, and camera position controls](docs/images/editor.jpg)
 
 To hide your face for part of the video, turn off **Linked**, select the camera clip and choose **Hide**. The screen fills the space. Use the speaker button to keep your voice or mute it. Choose **Restore** to bring the picture back.
+
+**Did your circle cover a button?** Open **Layout** after recording. Adjust **Circle size**, **Move circle left or right** and **Move circle up or down** until the button is visible. You can fix it without recording again.
 
 Use **Layout** to mirror, move or zoom your camera picture. Open **Audio** to adjust sound. Click the arrows beside Play to watch full screen. Press Escape to return.
 
