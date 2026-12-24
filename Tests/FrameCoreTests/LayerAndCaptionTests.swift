@@ -78,3 +78,23 @@ struct LayerAndCaptionTests {
     }
   }
 }
+
+extension LayerAndCaptionTests {
+  @Test func keyboardDeleteRespectsLinkedClipBoundaries() throws {
+    var timeline = EditTimeline(sourceDuration: 9)
+    #expect(timeline.linkedDeletionTarget(layer: .screen, at: 0) == nil)
+    var edits = timeline.layers
+    _ = edits.split(.screen, at: 3, in: timeline)
+    _ = edits.split(.camera, at: 6, in: timeline)
+    timeline.layers = edits
+    let middle = try #require(timeline.linkedDeletionTarget(layer: .camera, at: 3))
+    #expect(middle.start == 3 && middle.end == 6)
+    #expect(timeline.linkedDeletionTarget(layer: .screen, at: 9)?.start == 6)
+    timeline.layers.linked = false
+    #expect(timeline.linkedDeletionTarget(layer: .camera, at: 4) == nil)
+    timeline.layers.linked = true
+    _ = timeline.rippleDelete(outputStart: middle.start, outputEnd: middle.end)
+    #expect(timeline.outputDuration == 6)
+    #expect(timeline.linkedDeletionTarget(layer: .screen, at: 3)?.sourceStart == 6)
+  }
+}

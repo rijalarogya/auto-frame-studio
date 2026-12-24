@@ -4,11 +4,11 @@
 
 Auto Frame Studio is a free, lightweight, open-source Mac app. Record your screen, zoom in on clicks, cut mistakes and add subtitles. Your recordings stay on your Mac. You don’t need an account.
 
-**[Download Auto Frame Studio for Mac · 0.14.0 · about 3 MB](https://github.com/rijalarogya/auto-frame-studio/releases/download/v0.14.0/Auto-Frame-Studio-0.14.0-arm64.dmg)**
+**[Download Auto Frame Studio for Mac · 0.14.1 · about 3 MB](https://github.com/rijalarogya/auto-frame-studio/releases/download/v0.14.1/Auto-Frame-Studio-0.14.1-arm64.dmg)**
 
-Apple silicon (M1 or newer) · macOS 15 or later · [First launch help](#install-on-your-mac) · [All releases](https://github.com/rijalarogya/auto-frame-studio/releases)
+Apple silicon (M1 or newer) · macOS 15 or later · [First launch help](#install-on-your-mac) · [Product notes and shortcuts](docs/PRODUCT-NOTES.md) · [All releases](https://github.com/rijalarogya/auto-frame-studio/releases)
 
-Apple hasn’t verified this community build. You may see a warning the first time you open it. [See what’s new in 0.14.0](https://github.com/rijalarogya/auto-frame-studio/releases/tag/v0.14.0).
+Apple hasn’t verified this community build. You may see a warning the first time you open it. [See what’s new in 0.14.1](https://github.com/rijalarogya/auto-frame-studio/releases/tag/v0.14.1).
 
 ## How Auto Frame works
 
@@ -75,7 +75,9 @@ Click effects save the time and place of clicks inside the recorded area. Click 
 
 ## Cut a mistake or hide the camera
 
-The blue row is your screen. The green row is your camera. Keep them **Linked** to cut both together. Pause just before a mistake, click **Split**, then split again at the end of the mistake. Select the middle piece and click **Delete**.
+The blue row is your screen. The green row is your camera. Keep them **Linked** to cut both together. Pause just before a mistake, click **Split**, then split again at the end of the mistake. Select the middle piece and press **Delete** or click the trash button.
+
+You can also click a zoom or subtitle block on the timeline and press **Delete** or **Forward Delete**. When you’re typing a caption, Delete edits the text. Press **⌘Z** to undo.
 
 ![Wide video with screen and camera side by side, separate timeline rows, and camera position controls](docs/images/editor.jpg)
 
@@ -89,7 +91,7 @@ Use **Layout** to mirror, move or zoom your camera picture. Open **Audio** to ad
 
 1. Open **Subtitles → Transcript**. On macOS 26 or later, click **Generate local subtitles** to turn your microphone recording into English captions. Your Mac may need to download Apple’s US English speech files first. Your audio stays on your Mac.
 2. Check the words and their timing. **Remove filler words** skips words like “um” in the text. It leaves your voice alone. Generated and imported subtitles show up to four words at a time.
-3. Open **Style** to change the size, color and position. Highlight each word as you say it. Turn on **Background pill** to put a rounded box behind the words so they’re easy to read.
+3. Open **Style** to change the size, color and position. Drag **Vertical position** to preview the height and release to save it. Highlight each word as you say it. Turn on **Background pill** to put a rounded box behind the words so they’re easy to read.
 
 ![Four words over a vertical video with the spoken word in green and subtitle style controls on the right](docs/images/subtitles.jpg)
 

@@ -44,9 +44,15 @@ struct EditorView: View {
   @State private var selectedLayer = MediaLayer.screen
   @State private var captionPages = SubtitleTrack()
   @State private var selectedZoomID: UUID?
+  private enum TimelineTarget: Equatable { case clip, zoom(UUID), cue(UUID) }
+  @State private var deleteTarget: TimelineTarget?
+  @State private var timelineKeys = TimelineKeyView()
+  @State private var captionDrag = CaptionDrag()
   @State private var playheadSeconds: Double = 0
   @State private var isPlaying: Bool = false
   @State private var player = AVPlayer()
+  @State private var originalVideoComposition: AVVideoComposition?
+  @State private var cameraRefresh: Task<Void, Never>?
   @State private var previewTask: Task<Void, Never>?
   @State private var editorError: String?
   @State private var timeObserver: Any?
@@ -139,6 +145,7 @@ struct EditorView: View {
     } message: { Text(editorError ?? "") }
     .onDisappear {
       previewTask?.cancel()
+      cameraRefresh?.cancel()
       exportTask?.cancel()
       player.pause()
       if let obs = timeObserver {
@@ -284,6 +291,12 @@ struct EditorView: View {
     VStack(spacing: 12) {
       AVPlayerViewRepresentable(player: player)
         .aspectRatio(manifest.capture.canvasWidth / max(1, manifest.capture.canvasHeight), contentMode: .fit)
+        .overlay {
+          if let frame = LocalTranscriber.overlayFrame(from: captionPages, at: playheadSeconds) {
+            LiveCaption(frame: frame, canvas: manifest.capture.canvasSize, drag: captionDrag)
+              .allowsHitTesting(false)
+          }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppTheme.border, lineWidth: 1))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -352,7 +365,7 @@ struct EditorView: View {
         if linked {
           Button { removeRange(clip.start, clip.end) } label: { Label("Delete", systemImage: "trash") }
             .disabled(clips.count == 1)
-            .help("Delete this interval from all layers")
+            .help("Delete this interval from all layers (Delete)")
           Menu {
             Button("Trim start to playhead") { removeRange(clip.start, playheadSeconds) }
               .disabled(playheadSeconds - clip.start < 0.05 || clip.end - playheadSeconds < 0.05)
@@ -420,9 +433,11 @@ struct EditorView: View {
       .contentShape(Rectangle())
       .gesture(DragGesture(minimumDistance: 0).onChanged { value in
         selectedLayer = layer
+        deleteTarget = .clip
+        selectedZoomID = nil
         if isPlaying { togglePlayback() }
         seek(to: min(total - 0.001, max(0, value.location.x / width * total)))
-      })
+      }.onEnded { _ in timelineKeys.focus() })
       .help(layer == .screen ? "Screen and system audio" : "Camera, microphone and captions")
     }
   }
@@ -476,6 +491,8 @@ struct EditorView: View {
                 .clipped()
                 .contentShape(Rectangle())
                 .onTapGesture {
+                  deleteTarget = .zoom(zoom.id)
+                  timelineKeys.focus()
                   selectedZoomID = zoom.id
                   seek(to: zoom.startTime)
                   selectedTab = .zoom
@@ -505,7 +522,15 @@ struct EditorView: View {
                 .frame(width: w, height: 22)
                 .clipped()
                 .contentShape(Rectangle())
-                .onTapGesture { selectedTab = .subtitles; seek(to: cue.startTime) }
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(
+                  deleteTarget == .cue(cue.id) ? AppTheme.accent : .clear))
+                .onTapGesture {
+                  deleteTarget = .cue(cue.id)
+                  selectedZoomID = nil
+                  timelineKeys.focus()
+                  selectedTab = .subtitles
+                  seek(to: cue.startTime)
+                }
                 .offset(x: x)
             }
           }
@@ -521,6 +546,25 @@ struct EditorView: View {
     }
     .padding(.horizontal, 14).padding(.vertical, 10)
     .background(AppTheme.sidebarBackground)
+    .background(TimelineResponder(view: timelineKeys, remove: deleteSelection))
+  }
+
+  private func deleteSelection() -> Bool {
+    guard !cinema, !showingExportSheet, editorError == nil,
+          let target = deleteTarget, let doc = history?.current else { return false }
+    switch target {
+    case .clip:
+      guard let clip = doc.timeline.linkedDeletionTarget(layer: selectedLayer, at: playheadSeconds)
+      else { return false }
+      removeRange(clip.start, clip.end)
+    case .zoom(let id):
+      updateDoc { $0.zooms.removeAll { $0.id == id } }
+      selectedZoomID = nil
+    case .cue(let id):
+      updateDoc { $0.subtitles.cues.removeAll { $0.id == id } }
+    }
+    deleteTarget = nil
+    return true
   }
 
   private func timelineRow<Content: View>(label: String, @ViewBuilder content: @escaping (CGFloat) -> Content) -> some View {
@@ -926,23 +970,8 @@ struct EditorView: View {
             .tint(AppTheme.accent)
           }
 
-          VStack(alignment: .leading, spacing: 4) {
-            HStack {
-              Text("Vertical position")
-              Spacer()
-              Text("\(Int((doc.subtitles.style.verticalPosition * 100).rounded()))%").monospacedDigit()
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(AppTheme.textSecondary)
-            Slider(
-              value: Binding(
-                get: { doc.subtitles.style.verticalPosition },
-                set: { v in updateDoc(coalesce: true) { $0.subtitles.style.verticalPosition = v } }
-              ),
-              in: 0.15...0.90,
-              onEditingChanged: handleSliderEditing
-            )
-            .tint(AppTheme.accent)
+          CaptionPositionSlider(position: doc.subtitles.style.verticalPosition, drag: captionDrag) { value in
+            updateDoc { $0.subtitles.style.verticalPosition = value }
           }
 
           let style = doc.subtitles.style
@@ -1096,7 +1125,8 @@ struct EditorView: View {
 
   private func updateDoc(coalesce: Bool = false, _ mutate: (inout EditorDocumentState) -> Void) {
     guard var h = history, var m = manifest else { return }
-    var next = h.current
+    let hBefore = h.current
+    var next = hBefore
     mutate(&next)
     guard next != h.current else { return }
     if coalesce && sliderDragActive && sliderUndoCommitted {
@@ -1107,6 +1137,10 @@ struct EditorView: View {
         sliderUndoCommitted = true
       }
     }
+    let sameTracks = next.timeline == hBefore.timeline && next.zooms == hBefore.zooms &&
+      next.audioMix == hBefore.audioMix && next.aspectPolicy == hBefore.aspectPolicy
+    let captionsOnly = sameTracks && next.cameraTransform == hBefore.cameraTransform
+    let cameraOnly = sameTracks && next.subtitles == hBefore.subtitles
     history = h
 
     // Cancel stale background export immediately when user edits.
@@ -1116,14 +1150,29 @@ struct EditorView: View {
     m.cameraTransform = next.cameraTransform
     m.audioMix = next.audioMix
     m.aspectPolicy = next.aspectPolicy
-    m.saveTimeline(next.timeline)
-    m.saveZoomSegments(next.zooms)
-    m.saveSubtitles(next.subtitles)
+    if cameraOnly {
+      m.bumpRevision()
+    } else {
+      if !captionsOnly {
+        m.saveTimeline(next.timeline)
+        m.saveZoomSegments(next.zooms)
+      }
+      m.saveSubtitles(next.subtitles)
+    }
     if !(coalesce && sliderDragActive) {
       do { try package.saveManifest(m) } catch { editorError = "Could not save changes: " + error.localizedDescription }
     }
     manifest = m
-    playheadSeconds = min(playheadSeconds, max(0, m.loadTimeline().outputDuration - 0.001))
+    if cameraOnly, originalVideoComposition != nil {
+      scheduleCameraRefresh()
+      return
+    }
+    if captionsOnly {
+      if next.subtitles.cues == hBefore.subtitles.cues { captionPages.style = next.subtitles.style }
+      else { captionPages = mappedCaptions(next) }
+      return
+    }
+    playheadSeconds = min(playheadSeconds, max(0, next.timeline.outputDuration - 0.001))
     rebuildPreviewPlayer()
   }
 
@@ -1155,6 +1204,8 @@ struct EditorView: View {
   }
 
   private func splitAtPlayhead() {
+    deleteTarget = .clip
+    timelineKeys.focus()
     updateDoc { state in
       let timeline = state.timeline
       state.timeline.layers.split(selectedLayer, at: playheadSeconds, in: timeline)
@@ -1194,7 +1245,7 @@ struct EditorView: View {
     let motion = doc.timeline.mappedClicks(from: manifest.pointerPath ?? []).filter { sample in
       !gaps.contains { $0.start <= sample.timestamp && sample.timestamp < $0.end }
     }.sorted { $0.timestamp < $1.timestamp }
-    let mappedSubs = mappedCaptions(doc)
+    let mappedSubs = burnSubtitles ? mappedCaptions(doc) : SubtitleTrack()
     return FrameEvaluationCallbacks(
       sourceRanges: cmRanges,
       screenZoomAtOutputTime: { t in
@@ -1209,10 +1260,36 @@ struct EditorView: View {
     )
   }
 
+  // Coalesce slider events and reuse the loaded tracks. Always start from the
+  // original instruction so successive changes never wrap a previous change.
+  private func scheduleCameraRefresh() {
+    guard cameraRefresh == nil else { return }
+    cameraRefresh = Task { @MainActor in
+      do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+      cameraRefresh = nil
+      guard let item = player.currentItem, let transform = history?.current.cameraTransform,
+            let base = originalVideoComposition,
+            let instruction = base.instructions.first as? AutoFrameCompositionInstruction,
+            let updated = base.mutableCopy() as? AVMutableVideoComposition else {
+        rebuildPreviewPlayer()
+        return
+      }
+      updated.instructions = [AutoFrameCompositionInstruction(
+        timeRange: instruction.timeRange, screenTrackID: instruction.screenTrackID,
+        cameraTrackID: instruction.cameraTrackID,
+        specProvider: { time in instruction.specProvider(time).reframed(transform) }
+      )]
+      item.videoComposition = updated
+    }
+  }
+
   private func rebuildPreviewPlayer() {
+    cameraRefresh?.cancel()
+    cameraRefresh = nil
+    originalVideoComposition = nil
     guard let m = manifest, let doc = history?.current else { return }
     captionPages = mappedCaptions(doc)
-    let callbacks = makeCallbacks(manifest: m, doc: doc, burnSubtitles: true)
+    let callbacks = makeCallbacks(manifest: m, doc: doc, burnSubtitles: false)
     previewTask?.cancel()
     previewTask = Task { @MainActor in
       do {
@@ -1220,6 +1297,7 @@ struct EditorView: View {
         let item = try await exportEngine.makePreviewPlayerItem(package: package, manifest: m, callbacks: callbacks)
         try Task.checkCancellation()
         let savedTime = playheadSeconds
+        originalVideoComposition = item.videoComposition
         player.replaceCurrentItem(with: item)
         await player.seek(to: CMTime(seconds: min(savedTime, doc.timeline.outputDuration), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         if !Task.isCancelled && isPlaying { player.play() }
@@ -1411,4 +1489,96 @@ private struct AVPlayerViewRepresentable: NSViewRepresentable {
       nsView.player = player
     }
   }
+}
+
+@MainActor @Observable private final class CaptionDrag {
+  var position: CGFloat?
+}
+
+private struct CaptionPositionSlider: View {
+  let position: CGFloat
+  let drag: CaptionDrag
+  let commit: (CGFloat) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack {
+        Text("Vertical position")
+        Spacer()
+        Text(drag.position ?? position, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+      }
+      .font(.system(size: 12))
+      .foregroundStyle(AppTheme.textSecondary)
+      Slider(value: Binding(get: { drag.position ?? position }, set: { value in
+        if drag.position != nil { drag.position = value }
+        else { commit(value) }
+      }), in: 0.15...0.90, onEditingChanged: { editing in
+        if editing { drag.position = position }
+        else { finish() }
+      })
+      .accessibilityLabel("Vertical position")
+      .tint(AppTheme.accent)
+    }
+    .onDisappear { finish() }
+  }
+
+  private func finish() {
+    if let value = drag.position {
+      drag.position = nil
+      commit(value)
+    }
+  }
+}
+
+private struct LiveCaption: View {
+  let frame: SubtitleOverlayFrame
+  let canvas: CGSize
+  let drag: CaptionDrag
+
+  var body: some View {
+    GeometryReader { geo in
+      CaptionArtwork(frame: frame, canvas: canvas).equatable()
+        .frame(width: geo.size.width)
+        .position(x: geo.size.width / 2, y: geo.size.height * (drag.position ?? frame.verticalPosition))
+        .transaction { $0.animation = nil }
+    }
+  }
+}
+
+private struct CaptionArtwork: View, Equatable {
+  let frame: SubtitleOverlayFrame
+  let canvas: CGSize
+
+  var body: some View {
+    if let image = SceneCompositor.captionStrip(frame, canvasSize: canvas) {
+      Image(decorative: image, scale: 1).resizable().scaledToFit()
+    }
+  }
+}
+
+// A responder attached only to this timeline. Text fields and sheets keep their
+// native key handling, and holding Delete cannot remove neighboring clips.
+private final class TimelineKeyView: NSView {
+  var remove: (() -> Bool)?
+  override var acceptsFirstResponder: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  func focus() { window?.makeFirstResponder(self) }
+
+  override func keyDown(with event: NSEvent) {
+    guard event.keyCode == 51 || event.keyCode == 117,
+          event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
+      super.keyDown(with: event)
+      return
+    }
+    if !event.isARepeat { _ = remove?() }
+  }
+}
+
+private struct TimelineResponder: NSViewRepresentable {
+  let view: TimelineKeyView
+  let remove: () -> Bool
+  func makeNSView(context: Context) -> TimelineKeyView { view }
+  func updateNSView(_ view: TimelineKeyView, context: Context) { view.remove = remove }
+  static func dismantleNSView(_ view: TimelineKeyView, coordinator: ()) { view.remove = nil }
 }

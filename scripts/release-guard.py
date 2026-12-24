@@ -21,7 +21,7 @@ IMAGES = {
     "docs/images/window-circle.png": "sha256:154fdcbba732c5f373aa76658a4907ed76380a147a5a613e0714b0cd71338750",
     "docs/images/window-split.png": "sha256:a767ad77949a29bcbdbfddf6dc076350ee94c5a5950d2c96ee9a1d59e4448fef",
 }
-FIXED = {*IMAGES, "LICENSE", LIST, ".gitignore", "README.md", "Package.swift", "docs/RELEASE.md",
+FIXED = {*IMAGES, "LICENSE", LIST, ".gitignore", "README.md", "Package.swift", "docs/PRODUCT-NOTES.md", "docs/RELEASE.md",
          "scripts/build-app.sh", "scripts/package.sh", "scripts/release-guard.py"}
 SWIFT = re.compile(r"(?:Sources/(?:AutoFrameStudioApp|FrameCheck|FrameCore|FrameEngine)|Tests/(?:FrameCoreTests|FrameEngineTests))/[A-Za-z0-9_-]+\.swift")
 RULES = {

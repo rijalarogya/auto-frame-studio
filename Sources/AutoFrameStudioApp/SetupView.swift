@@ -384,7 +384,6 @@ private struct WindowPicker: View {
 struct CompositionPreview: View {
   @Bindable var state: StudioState
   var compact = false
-  @State private var dragStart: CameraBubble?
 
   var body: some View {
     GeometryReader { proxy in
@@ -395,23 +394,8 @@ struct CompositionPreview: View {
       if let layout = state.currentLayout {
         ZStack(alignment: .topLeading) {
           pane(state.preview.screen, rect: layout.screen, scale: scale, camera: false)
-          if let camera = layout.camera, state.showsCircle {
-            Color.clear.overlay {
-              PreviewSurface(source: state.preview.camera, camera: true, compact: true, state: state)
-                .allowsHitTesting(false)
-            }
-              .frame(width: camera.width * scale, height: camera.height * scale)
-              .clipShape(Circle())
-              .contentShape(Circle())
-              .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("canvas"))
-                .onChanged { event in
-                  let start = dragStart ?? state.bubble
-                  dragStart = start
-                  state.bubble = start.moved(by: event.translation, in: CGSize(width: width, height: height))
-                }
-                .onEnded { _ in dragStart = nil })
-              .help("Drag to move the camera")
-              .offset(x: camera.minX * scale, y: camera.minY * scale)
+          if state.showsCircle {
+            MovableCamera(state: state, size: CGSize(width: width, height: height))
           } else if let camera = layout.camera {
             pane(state.preview.camera, rect: camera, scale: scale, camera: true)
             if !compact {
@@ -448,6 +432,38 @@ struct CompositionPreview: View {
       .frame(width: rect.width * scale, height: rect.height * scale)
       .clipped()
       .offset(x: rect.minX * scale, y: rect.minY * scale)
+  }
+}
+
+// Keep the gesture in a fixed coordinate space even as the camera moves.
+// Only the circle needs to redraw during a drag. Commit once on mouse-up.
+private struct MovableCamera: View {
+  @Bindable var state: StudioState
+  let size: CGSize
+  @GestureState private var translation = CGSize.zero
+
+  var body: some View {
+    let bubble = state.bubble
+    let rect = bubble.moved(by: translation, in: size).frame(in: size)
+    Color.clear.overlay {
+      PreviewSurface(source: state.preview.camera, camera: true, compact: true, state: state)
+        .allowsHitTesting(false)
+    }
+    .frame(width: rect.width, height: rect.height)
+    .clipShape(Circle())
+    .contentShape(Circle())
+    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+      .updating($translation) { event, delta, transaction in
+        transaction.disablesAnimations = true
+        delta = event.translation
+      }
+      .onEnded { event in
+        state.bubble = bubble.moved(by: event.translation, in: size)
+      })
+    .help("Drag to move the camera")
+    .position(x: rect.midX, y: rect.midY)
+    .frame(width: size.width, height: size.height)
+    .transaction { $0.animation = nil }
   }
 }
 

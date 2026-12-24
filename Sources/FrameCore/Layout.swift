@@ -17,6 +17,16 @@ public struct FrameLayout: Sendable {
   public let screen: CGRect
   public let camera: CGRect?
 
+  private init(screen: CGRect, camera: CGRect?) {
+    self.screen = screen
+    self.camera = camera
+  }
+
+  public func movingBubble(_ bubble: CameraBubble, in canvas: CGSize) -> Self {
+    guard camera != nil else { return self }
+    return Self(screen: CGRect(origin: .zero, size: canvas), camera: bubble.frame(in: canvas))
+  }
+
   public init(
     canvas: CGSize, orientation: Orientation, screenFraction: CGFloat,
     cameraEnabled: Bool = true, bubble: CameraBubble? = nil

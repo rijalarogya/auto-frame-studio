@@ -103,6 +103,14 @@ public struct SceneRenderSpec: Equatable, Sendable {
     self.aspectPolicy = aspectPolicy
     self.subtitle = subtitle
   }
+
+  /// Reuse the timed screen, zoom and layer visibility while moving the camera.
+  public func reframed(_ transform: CameraTransform) -> Self {
+    let panes = transform.bubble.map { layout.movingBubble($0, in: canvasSize) } ?? layout
+    return Self(canvasSize: canvasSize, layout: panes, soloLayer: soloLayer,
+                cameraTransform: transform, screenZoom: screenZoom,
+                aspectPolicy: aspectPolicy, subtitle: subtitle)
+  }
 }
 
 /// Shared Metal-backed Core Image compositor used across live preview, review playback, and export.
@@ -193,7 +201,7 @@ public final class SceneCompositor: @unchecked Sendable {
 
     // 3. Burn in captions on top of composed frame if active.
     if let subtitle = spec.subtitle, !subtitle.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      if let captionCG = renderSubtitleOverlay(subtitle, canvasSize: spec.canvasSize) {
+      if let captionCG = Self.renderSubtitleOverlay(subtitle, canvasSize: spec.canvasSize) {
         let captionCI = CIImage(cgImage: captionCG)
         canvas = captionCI.composited(over: canvas)
       }
@@ -298,9 +306,19 @@ public final class SceneCompositor: @unchecked Sendable {
     return working.transformed(by: xform).cropped(to: target)
   }
 
-  private func renderSubtitleOverlay(_ subtitle: SubtitleOverlayFrame, canvasSize: CGSize) -> CGImage? {
+  /// Render the same Core Text artwork as export, centered in a small transparent strip.
+  /// The editor positions the strip independently of the video and text rasterization.
+  public static func captionStrip(_ subtitle: SubtitleOverlayFrame, canvasSize: CGSize) -> CGImage? {
+    renderSubtitleOverlay(subtitle, canvasSize: canvasSize, strip: true)
+  }
+
+  private static func renderSubtitleOverlay(_ subtitle: SubtitleOverlayFrame, canvasSize: CGSize,
+                                            strip: Bool = false) -> CGImage? {
+    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    let unit = min(canvasSize.width, canvasSize.height) / 1080
     let w = max(1, Int(canvasSize.width.rounded()))
-    let h = max(1, Int(canvasSize.height.rounded()))
+    let height = strip ? min(canvasSize.height, ceil((subtitle.fontSize * 3 + 64) * unit)) : canvasSize.height
+    let h = max(1, Int(height.rounded()))
     guard let ctx = CGContext(
       data: nil,
       width: w,
@@ -313,7 +331,6 @@ public final class SceneCompositor: @unchecked Sendable {
 
     ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
 
-    let unit = min(CGFloat(w), CGFloat(h)) / 1080
     let font = CTFontCreateWithName(subtitle.fontName as CFString, subtitle.fontSize * unit, nil)
     let baseColor = parseHexColor(subtitle.textColorHex) ?? CGColor(colorSpace: colorSpace, components: [1, 1, 1, 1])!
     let hiColor = parseHexColor(subtitle.highlightColorHex) ?? CGColor(colorSpace: colorSpace, components: [0.784, 0.914, 0.290, 1])!
@@ -347,7 +364,7 @@ public final class SceneCompositor: @unchecked Sendable {
     let pillH = lineBounds.height + padY * 2
     let pillX = (CGFloat(w) - pillW) / 2
     // CoreGraphics bitmap context has bottom-left origin; verticalPosition is fraction from top.
-    let pillCenterY = CGFloat(h) * (1.0 - subtitle.verticalPosition)
+    let pillCenterY = CGFloat(h) * (strip ? 0.5 : 1.0 - subtitle.verticalPosition)
     let pillRect = CGRect(x: pillX, y: pillCenterY - pillH / 2, width: pillW, height: pillH)
 
     if subtitle.showBackground {
@@ -367,7 +384,8 @@ public final class SceneCompositor: @unchecked Sendable {
     return ctx.makeImage()
   }
 
-  private func parseHexColor(_ hex: String) -> CGColor? {
+  private static func parseHexColor(_ hex: String) -> CGColor? {
+    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     let cleaned = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
     guard cleaned.count == 6, let value = UInt32(cleaned, radix: 16) else { return nil }
     let r = CGFloat((value >> 16) & 0xFF) / 255.0

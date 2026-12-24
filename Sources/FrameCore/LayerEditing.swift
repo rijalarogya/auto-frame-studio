@@ -93,3 +93,13 @@ public struct LayerEdits: Codable, Equatable, Sendable {
     }
   }
 }
+
+extension EditTimeline {
+  /// Mirror the transport Delete action. Never ripple an unlinked or only clip.
+  public func linkedDeletionTarget(layer: MediaLayer, at time: Double) -> LayerClip? {
+    guard layers.linked else { return nil }
+    let clips = layers.clips(layer, in: self)
+    guard clips.count > 1 else { return nil }
+    return clips.first { time < $0.end } ?? clips.last
+  }
+}

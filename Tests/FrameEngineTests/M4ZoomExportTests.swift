@@ -103,3 +103,37 @@ struct M4ZoomExportTests {
     return data
   }
 }
+
+extension M4ZoomExportTests {
+  @Test func movingCameraKeepsZoomAndSoloState() throws {
+    let size = CGSize(width: 1920, height: 1080)
+    let layout = try FrameLayout(canvas: size, orientation: .horizontal, screenFraction: 0.6, bubble: CameraBubble())
+    let spec = SceneRenderSpec(canvasSize: size, layout: layout, soloLayer: .screen,
+      screenZoom: ScreenZoomCrop(normalizedRect: CGRect(x: 0, y: 0, width: 0.6, height: 0.6)))
+    var transform = CameraTransform()
+    let initial = CameraBubble(size: 0.25, x: 0, y: 0)
+    for i in 0...100 {
+      let delta = CGSize(width: 3 * i, height: 2 * i)
+      transform.bubble = initial.moved(by: delta, in: size)
+      let moved = spec.reframed(transform)
+      let camera = try #require(moved.layout.camera)
+      #expect(abs(camera.minX - delta.width) < 0.001)
+      #expect(abs(camera.minY - delta.height) < 0.001)
+      #expect(moved.screenZoom == spec.screenZoom && moved.soloLayer == spec.soloLayer)
+    }
+  }
+
+  @Test func captionArtworkIsIndependentOfSliderPosition() throws {
+    for size in [CGSize(width: 720, height: 1280), CGSize(width: 1280, height: 720)] {
+      func strip(_ y: CGFloat) throws -> CGImage {
+        let frame = SubtitleOverlayFrame(text: "Test this caption", highlightedWord: "this", verticalPosition: y)
+        return try #require(SceneCompositor.captionStrip(frame, canvasSize: size))
+      }
+      let top = try strip(0.15)
+      #expect(top.height < Int(size.height) / 2)
+      let bytes = pixelBytes(of: top)
+      #expect(bytes.contains(255))
+      #expect(bytes == pixelBytes(of: try strip(0.90)))
+    }
+  }
+}

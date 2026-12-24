@@ -55,6 +55,7 @@ Tests/FrameEngineTests/M7ReleaseVerificationTests.swift
 Tests/FrameEngineTests/RecorderRegressionTests.swift
 Tests/FrameEngineTests/RecordingLifecycleTests.swift
 Tests/FrameEngineTests/ScreenAccessTests.swift
+docs/PRODUCT-NOTES.md
 docs/RELEASE.md
 docs/images/auto-frame-controls.jpg
 docs/images/editor.jpg
