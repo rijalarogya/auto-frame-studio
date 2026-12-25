@@ -48,6 +48,7 @@ public struct RecordingPresentationPlan: Equatable, Sendable {
   public let showsMenuBarControl: Bool
   public let showsFloatingHUDDuringCountdown: Bool
   public let showsFloatingHUDDuringCapture: Bool
+  public let runsCameraMonitorDuringCountdown: Bool
   public let runsCameraMonitorDuringCapture: Bool
   public let capturesOwnWindowsOnCaptureDisplay: Bool
   public let allowsOnDemandHUDReveal: Bool
@@ -58,6 +59,7 @@ public struct RecordingPresentationPlan: Equatable, Sendable {
     showsMenuBarControl: Bool,
     showsFloatingHUDDuringCountdown: Bool,
     showsFloatingHUDDuringCapture: Bool,
+    runsCameraMonitorDuringCountdown: Bool = false,
     runsCameraMonitorDuringCapture: Bool,
     capturesOwnWindowsOnCaptureDisplay: Bool,
     allowsOnDemandHUDReveal: Bool,
@@ -67,11 +69,31 @@ public struct RecordingPresentationPlan: Equatable, Sendable {
     self.showsMenuBarControl = showsMenuBarControl
     self.showsFloatingHUDDuringCountdown = showsFloatingHUDDuringCountdown
     self.showsFloatingHUDDuringCapture = showsFloatingHUDDuringCapture
+    self.runsCameraMonitorDuringCountdown = runsCameraMonitorDuringCountdown
     self.runsCameraMonitorDuringCapture = runsCameraMonitorDuringCapture
     self.capturesOwnWindowsOnCaptureDisplay = capturesOwnWindowsOnCaptureDisplay
     self.allowsOnDemandHUDReveal = allowsOnDemandHUDReveal
     self.hudPlacement = hudPlacement
     self.sourceLabel = sourceLabel
+  }
+
+  public func showsCameraInHUD(
+    phase: RecordingPhase,
+    cameraEnabled: Bool,
+    hudRevealedOnDemand: Bool = false
+  ) -> Bool {
+    guard cameraEnabled else { return false }
+    switch phase {
+    case .idle, .stopping:
+      return false
+    case .countdown:
+      return showsFloatingHUDDuringCountdown && runsCameraMonitorDuringCountdown
+    case .starting:
+      return showsFloatingHUDDuringCapture && runsCameraMonitorDuringCapture
+    case .recording:
+      return (showsFloatingHUDDuringCapture || hudRevealedOnDemand)
+        && (runsCameraMonitorDuringCapture || hudRevealedOnDemand)
+    }
   }
 
   public static func make(
@@ -90,10 +112,12 @@ public struct RecordingPresentationPlan: Equatable, Sendable {
     case .autoFrame(let guide):
       // In Auto Frame, the outline and HUD live outside `guide`, so picked display streams
       // cropped to `guide` still produce clean capture as long as dragging avoids `guide`.
+      let showsCountdownHUD = true
       return Self(
         showsMenuBarControl: true,
-        showsFloatingHUDDuringCountdown: true,
+        showsFloatingHUDDuringCountdown: showsCountdownHUD,
         showsFloatingHUDDuringCapture: true,
+        runsCameraMonitorDuringCountdown: cameraEnabled && showsCountdownHUD,
         runsCameraMonitorDuringCapture: cameraEnabled,
         capturesOwnWindowsOnCaptureDisplay: isPicked,
         allowsOnDemandHUDReveal: false,
@@ -105,10 +129,12 @@ public struct RecordingPresentationPlan: Equatable, Sendable {
       // Single-window capture (both picked and direct) only captures that independent window;
       // Studio's own floating HUD and camera monitor are never recorded.
       let targetDisplay = display(containing: choice.frame, in: availableDisplays) ?? captureDisplay
+      let showsCountdownHUD = true
       return Self(
         showsMenuBarControl: true,
-        showsFloatingHUDDuringCountdown: true,
+        showsFloatingHUDDuringCountdown: showsCountdownHUD,
         showsFloatingHUDDuringCapture: true,
+        runsCameraMonitorDuringCountdown: cameraEnabled && showsCountdownHUD,
         runsCameraMonitorDuringCapture: cameraEnabled,
         capturesOwnWindowsOnCaptureDisplay: false,
         allowsOnDemandHUDReveal: false,
@@ -119,10 +145,12 @@ public struct RecordingPresentationPlan: Equatable, Sendable {
     case .entireScreen:
       guard isPicked else {
         // Direct display capture excludes Auto Frame Studio via SCContentFilter.
+        let showsCountdownHUD = true
         return Self(
           showsMenuBarControl: true,
-          showsFloatingHUDDuringCountdown: true,
+          showsFloatingHUDDuringCountdown: showsCountdownHUD,
           showsFloatingHUDDuringCapture: true,
+          runsCameraMonitorDuringCountdown: cameraEnabled && showsCountdownHUD,
           runsCameraMonitorDuringCapture: cameraEnabled,
           capturesOwnWindowsOnCaptureDisplay: false,
           allowsOnDemandHUDReveal: false,
@@ -133,10 +161,12 @@ public struct RecordingPresentationPlan: Equatable, Sendable {
 
       if includeFloatingMonitor {
         // User explicitly chose to keep floating controls visible on the captured display.
+        let showsCountdownHUD = true
         return Self(
           showsMenuBarControl: true,
-          showsFloatingHUDDuringCountdown: true,
+          showsFloatingHUDDuringCountdown: showsCountdownHUD,
           showsFloatingHUDDuringCapture: true,
+          runsCameraMonitorDuringCountdown: cameraEnabled && showsCountdownHUD,
           runsCameraMonitorDuringCapture: cameraEnabled,
           capturesOwnWindowsOnCaptureDisplay: true,
           allowsOnDemandHUDReveal: false,
@@ -148,10 +178,12 @@ public struct RecordingPresentationPlan: Equatable, Sendable {
       // Clean picked Entire Screen: if a secondary display is attached, keep the full floating
       // camera HUD + Stop controls on that non-captured display while keeping the recorded screen clean.
       if let secondary = secondaryDisplay(excluding: captureDisplay.id, in: availableDisplays) {
+        let showsCountdownHUD = true
         return Self(
           showsMenuBarControl: true,
-          showsFloatingHUDDuringCountdown: true,
+          showsFloatingHUDDuringCountdown: showsCountdownHUD,
           showsFloatingHUDDuringCapture: true,
+          runsCameraMonitorDuringCountdown: cameraEnabled && showsCountdownHUD,
           runsCameraMonitorDuringCapture: cameraEnabled,
           capturesOwnWindowsOnCaptureDisplay: true,
           allowsOnDemandHUDReveal: false,
@@ -163,10 +195,12 @@ public struct RecordingPresentationPlan: Equatable, Sendable {
       // Single-display clean picked Entire Screen: never leave Studio windows over the captured screen
       // during capture, keep countdown obvious before frame 1, keep prominent menu bar controls active
       // from click through stop, and allow instant on-demand HUD reveal via menu bar or Dock reopen.
+      let showsCountdownHUD = hasCountdown
       return Self(
         showsMenuBarControl: true,
-        showsFloatingHUDDuringCountdown: hasCountdown,
+        showsFloatingHUDDuringCountdown: showsCountdownHUD,
         showsFloatingHUDDuringCapture: false,
+        runsCameraMonitorDuringCountdown: cameraEnabled && showsCountdownHUD,
         runsCameraMonitorDuringCapture: false,
         capturesOwnWindowsOnCaptureDisplay: true,
         allowsOnDemandHUDReveal: true,

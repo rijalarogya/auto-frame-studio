@@ -161,7 +161,8 @@ struct ExportSheetView: View {
             set: { request = ExportRequest(resolution: $0, quality: request.quality, format: request.format, fps: request.fps, burnInSubtitles: burnInSubtitles, outputFileName: fileName) }
           )) {
             ForEach(ExportResolution.allCases, id: \.self) { res in
-              let s = res.fittedSize(for: manifest.capture.canvasSize)
+              let effectiveCanvas = manifest.loadComposition().effectiveCanvasSize(original: manifest.capture.canvasSize)
+              let s = res.fittedSize(for: effectiveCanvas)
               Text("\(res.rawValue) (\(Int(s.width))×\(Int(s.height)))").tag(res)
             }
           }

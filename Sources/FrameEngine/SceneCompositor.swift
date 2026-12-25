@@ -85,6 +85,12 @@ public struct SceneRenderSpec: Equatable, Sendable {
   public let screenZoom: ScreenZoomCrop
   public let aspectPolicy: AspectOverridePolicy
   public let subtitle: SubtitleOverlayFrame?
+  public let composition: CompositionSettings
+  public let cameraOpacity: Double
+  public let packageRootURL: URL?
+  public let zoomState: ZoomFrameState
+  public let zoomsEnabled: Bool
+  public let previewZoomTarget: Bool
 
   public init(
     canvasSize: CGSize,
@@ -93,7 +99,13 @@ public struct SceneRenderSpec: Equatable, Sendable {
     cameraTransform: CameraTransform = CameraTransform(),
     screenZoom: ScreenZoomCrop = .full,
     aspectPolicy: AspectOverridePolicy = .preserveOriginal,
-    subtitle: SubtitleOverlayFrame? = nil
+    subtitle: SubtitleOverlayFrame? = nil,
+    composition: CompositionSettings = .default,
+    cameraOpacity: Double = 1.0,
+    packageRootURL: URL? = nil,
+    zoomState: ZoomFrameState = .resting,
+    zoomsEnabled: Bool = true,
+    previewZoomTarget: Bool = false
   ) {
     self.canvasSize = canvasSize
     self.soloLayer = soloLayer
@@ -102,14 +114,61 @@ public struct SceneRenderSpec: Equatable, Sendable {
     self.screenZoom = screenZoom
     self.aspectPolicy = aspectPolicy
     self.subtitle = subtitle
+    self.composition = composition
+    self.cameraOpacity = min(1.0, max(0.0, cameraOpacity.isFinite ? cameraOpacity : 1.0))
+    self.packageRootURL = packageRootURL
+    self.zoomState = zoomState
+    self.zoomsEnabled = zoomsEnabled
+    self.previewZoomTarget = previewZoomTarget
   }
 
   /// Reuse the timed screen, zoom and layer visibility while moving the camera.
   public func reframed(_ transform: CameraTransform) -> Self {
     let panes = transform.bubble.map { layout.movingBubble($0, in: canvasSize) } ?? layout
-    return Self(canvasSize: canvasSize, layout: panes, soloLayer: soloLayer,
-                cameraTransform: transform, screenZoom: screenZoom,
-                aspectPolicy: aspectPolicy, subtitle: subtitle)
+    return Self(
+      canvasSize: canvasSize,
+      layout: panes,
+      soloLayer: soloLayer,
+      cameraTransform: transform,
+      screenZoom: screenZoom,
+      aspectPolicy: aspectPolicy,
+      subtitle: subtitle,
+      composition: composition,
+      cameraOpacity: cameraOpacity,
+      packageRootURL: packageRootURL,
+      zoomState: zoomState,
+      zoomsEnabled: zoomsEnabled,
+      previewZoomTarget: previewZoomTarget
+    )
+  }
+
+  /// Updates visual layout, camera, composition, opacity, zoom state, and asset root without rebuilding timed source ranges.
+  public func updatingVisuals(
+    layout: FrameLayout,
+    cameraTransform: CameraTransform,
+    composition: CompositionSettings,
+    aspectPolicy: AspectOverridePolicy? = nil,
+    cameraOpacity: Double = 1.0,
+    packageRootURL: URL? = nil,
+    zoomState: ZoomFrameState? = nil,
+    zoomsEnabled: Bool? = nil,
+    previewZoomTarget: Bool? = nil
+  ) -> Self {
+    Self(
+      canvasSize: canvasSize,
+      layout: layout,
+      soloLayer: soloLayer,
+      cameraTransform: cameraTransform,
+      screenZoom: screenZoom,
+      aspectPolicy: aspectPolicy ?? self.aspectPolicy,
+      subtitle: subtitle,
+      composition: composition,
+      cameraOpacity: cameraOpacity,
+      packageRootURL: packageRootURL ?? self.packageRootURL,
+      zoomState: zoomState ?? self.zoomState,
+      zoomsEnabled: zoomsEnabled ?? self.zoomsEnabled,
+      previewZoomTarget: previewZoomTarget ?? self.previewZoomTarget
+    )
   }
 }
 
@@ -152,12 +211,31 @@ public final class SceneCompositor: @unchecked Sendable {
     spec: SceneRenderSpec
   ) -> CIImage {
     let canvasExtent = CGRect(origin: .zero, size: spec.canvasSize)
-    var canvas = CIImage(color: CIColor(red: 0.067, green: 0.071, blue: 0.082, alpha: 1.0))
-      .cropped(to: canvasExtent)
+    var canvas = CompositionRenderer.renderBackground(
+      settings: spec.composition,
+      canvasSize: spec.canvasSize,
+      packageRootURL: spec.packageRootURL
+    )
 
-    // 1. Render screen inside layout.screen (converted from top-left FrameLayout to CoreImage bottom-left).
-    if spec.soloLayer != .camera, let screen = screenImage, screen.extent.width > 0, screen.extent.height > 0 {
-      let targetRect = spec.soloLayer == .screen ? canvasExtent : ciRect(fromTopLeft: spec.layout.screen, canvasHeight: spec.canvasSize.height)
+    let hasScreen = spec.soloLayer != .camera
+      && (screenImage?.extent.width ?? 0) > 0
+      && (screenImage?.extent.height ?? 0) > 0
+    let hasCameraImage = (cameraImage?.extent.width ?? 0) > 0
+      && (cameraImage?.extent.height ?? 0) > 0
+    let hasCamera = spec.soloLayer != .screen
+      && spec.layout.camera != nil
+      && hasCameraImage
+    let hasCameraV2 = spec.soloLayer != .screen
+      && hasCameraImage
+      && (spec.layout.camera != nil || spec.soloLayer == .camera)
+    let isSplit = spec.cameraTransform.bubble == nil && spec.layout.camera != nil && spec.soloLayer == nil
+
+    let effectiveZoomRect = spec.zoomsEnabled
+      ? spec.screenZoom.normalizedRect
+      : CGRect(x: 0, y: 0, width: 1, height: 1)
+    let effectiveZoomState: ZoomFrameState = spec.zoomsEnabled ? spec.zoomState : .resting
+
+    func prepareZoomedScreen(_ screen: CIImage) -> CIImage {
       var source = screen
       if let hit = spec.screenZoom.highlight, spec.screenZoom.intensity > 0 {
         let bounds = screen.extent
@@ -171,31 +249,291 @@ public final class SceneCompositor: @unchecked Sendable {
           source = glow.cropped(to: bounds).composited(over: screen)
         }
       }
-      let zoomed = applyNormalizedZoom(spec.screenZoom.normalizedRect, to: source)
-      let fitted = placeImage(zoomed, into: targetRect, mode: spec.soloLayer == .screen || spec.aspectPolicy == .containWithBackground ? .contain : (spec.aspectPolicy == .crop ? .cover : .fillExact))
-      canvas = fitted.composited(over: canvas)
+      return applyNormalizedZoom(effectiveZoomRect, to: source)
     }
 
-    // 2. Render camera independently inside layout.camera (never affected by screen zoom).
-    if spec.soloLayer != .screen, let camPane = spec.layout.camera,
-      let camera = cameraImage,
-      camera.extent.width > 0,
-      camera.extent.height > 0
-    {
-      let targetRect = spec.soloLayer == .camera ? canvasExtent : ciRect(fromTopLeft: camPane, canvasHeight: spec.canvasSize.height)
-      let framed = placeCameraImage(camera, into: targetRect, transform: spec.cameraTransform)
-      if spec.cameraTransform.bubble != nil && spec.soloLayer == nil {
-        let radius = targetRect.width / 2
-        let mask = CIFilter(name: "CIRadialGradient", parameters: [
-          "inputCenter": CIVector(x: targetRect.midX, y: targetRect.midY),
-          "inputRadius0": max(0, radius - 1), "inputRadius1": radius,
-          "inputColor0": CIColor.white, "inputColor1": CIColor.black
-        ])!.outputImage!.cropped(to: canvasExtent)
-        canvas = framed.applyingFilter("CIBlendWithMask", parameters: [
-          kCIInputBackgroundImageKey: canvas, kCIInputMaskImageKey: mask
-        ]).cropped(to: canvasExtent)
+    if spec.composition.isBalancedV2 {
+      let stageTopLeft = spec.composition.stageRect(in: spec.canvasSize)
+      let zoomedScreen = hasScreen ? screenImage.map(prepareZoomedScreen) : nil
+      let screenSourceSize: CGSize
+      if let s = zoomedScreen, s.extent.width > 0, s.extent.height > 0 {
+        screenSourceSize = s.extent.size
+      } else if let s = screenImage, s.extent.width > 0, s.extent.height > 0 {
+        screenSourceSize = s.extent.size
       } else {
-        canvas = framed.composited(over: canvas)
+        screenSourceSize = spec.canvasSize
+      }
+      let cameraSourceSize: CGSize
+      if let c = cameraImage, c.extent.width > 0, c.extent.height > 0 {
+        cameraSourceSize = c.extent.size
+      } else {
+        cameraSourceSize = CGSize(width: 1280, height: 720)
+      }
+
+      let stage = StageLayoutSolver.solve(
+        canvasSize: spec.canvasSize,
+        stageRect: stageTopLeft,
+        screenSourceSize: screenSourceSize,
+        cameraSourceSize: cameraSourceSize,
+        camera: spec.cameraTransform,
+        cameraEnabled: hasCameraV2,
+        screenHidden: spec.soloLayer == .camera,
+        composition: spec.composition,
+        zoomState: effectiveZoomState,
+        zoomsEnabled: spec.zoomsEnabled,
+        previewZoomTarget: spec.previewZoomTarget
+      )
+
+      let shadowRadiusRef: CGFloat = spec.composition.background.isHidden ? 0 : spec.composition.shadowRadius
+      let shadowOpacity: Double = spec.composition.background.isHidden ? 0 : spec.composition.shadowOpacity
+      let screenFitMode: FitMode = spec.aspectPolicy == .crop ? .cover : .fillExact
+
+      if !stage.cameraIsFloating {
+        var items: [CompositionRenderer.FramedLayerItem] = []
+        var splitCameraBorder: (rectCI: CGRect, shape: CameraShape, cornerRadiusPx: CGFloat, opacity: Double)?
+
+        if hasScreen, let zoomed = zoomedScreen, stage.screenOpacity > 0.001 {
+          let screenCI = ciRect(fromTopLeft: stage.screenRect, canvasHeight: spec.canvasSize.height)
+          let placedScreen = placeImage(zoomed, into: screenCI, mode: screenFitMode)
+          let screenShape: CameraShape = stage.screenCornerRadius > 0.01 ? .roundedRectangle : .rectangle
+          items.append(
+            CompositionRenderer.FramedLayerItem(
+              image: placedScreen,
+              frameRectCI: screenCI,
+              cornerRadiusPx: stage.screenCornerRadius,
+              shape: screenShape,
+              opacity: stage.screenOpacity
+            )
+          )
+        }
+
+        let effectiveCameraOpacity = stage.cameraOpacity * spec.cameraOpacity
+        if hasCameraV2, let camRectTopLeft = stage.cameraRect, let camera = cameraImage, effectiveCameraOpacity > 0.001 {
+          let rawCamCI = ciRect(fromTopLeft: camRectTopLeft, canvasHeight: spec.canvasSize.height)
+          let minCamDim = min(rawCamCI.width, rawCamCI.height)
+          let effectiveCamShape: CameraShape =
+            (stage.cameraShape == .circle && stage.cameraCornerRadius < minCamDim * 0.5 - 1.0)
+            ? .roundedRectangle
+            : stage.cameraShape
+          let camCI: CGRect
+          if effectiveCamShape == .circle {
+            camCI = CGRect(
+              x: rawCamCI.midX - minCamDim * 0.5,
+              y: rawCamCI.midY - minCamDim * 0.5,
+              width: minCamDim,
+              height: minCamDim
+            )
+          } else {
+            camCI = rawCamCI
+          }
+          let framedCamera = CameraRenderer.renderSplitCamera(camera, into: camCI, transform: spec.cameraTransform)
+          items.append(
+            CompositionRenderer.FramedLayerItem(
+              image: framedCamera,
+              frameRectCI: camCI,
+              cornerRadiusPx: stage.cameraCornerRadius,
+              shape: effectiveCamShape,
+              opacity: effectiveCameraOpacity
+            )
+          )
+          splitCameraBorder = (camCI, effectiveCamShape, stage.cameraCornerRadius, effectiveCameraOpacity)
+        }
+
+        canvas = CompositionRenderer.compositeFramedLayers(
+          items,
+          over: canvas,
+          canvasExtent: canvasExtent,
+          shadowRadiusRefPx: shadowRadiusRef,
+          shadowOpacity: shadowOpacity
+        )
+
+        if let borderInfo = splitCameraBorder, spec.cameraTransform.overlayStyle.border.isVisible {
+          let unit = min(spec.canvasSize.width, spec.canvasSize.height) / 1080.0
+          if let borderCI = CameraRenderer.renderBorderStroke(
+            for: borderInfo.rectCI,
+            shape: borderInfo.shape,
+            cornerRadiusPx: borderInfo.cornerRadiusPx,
+            border: spec.cameraTransform.overlayStyle.border,
+            unit: unit,
+            opacityScale: borderInfo.opacity
+          ) {
+            canvas = borderCI.cropped(to: canvasExtent).composited(over: canvas)
+          }
+        }
+      } else {
+        if hasScreen, let zoomed = zoomedScreen, stage.screenOpacity > 0.001 {
+          let screenCI = ciRect(fromTopLeft: stage.screenRect, canvasHeight: spec.canvasSize.height)
+          let placedScreen = placeImage(zoomed, into: screenCI, mode: screenFitMode)
+          let screenShape: CameraShape = stage.screenCornerRadius > 0.01 ? .roundedRectangle : .rectangle
+          canvas = CompositionRenderer.compositeFramedLayers(
+            [
+              CompositionRenderer.FramedLayerItem(
+                image: placedScreen,
+                frameRectCI: screenCI,
+                cornerRadiusPx: stage.screenCornerRadius,
+                shape: screenShape,
+                opacity: stage.screenOpacity
+              )
+            ],
+            over: canvas,
+            canvasExtent: canvasExtent,
+            shadowRadiusRefPx: shadowRadiusRef,
+            shadowOpacity: shadowOpacity
+          )
+        }
+
+        let effectiveCameraOpacity = stage.cameraOpacity * spec.cameraOpacity
+        if hasCameraV2, let camRectTopLeft = stage.cameraRect, let camera = cameraImage, effectiveCameraOpacity > 0.001 {
+          let rawCamCI = ciRect(fromTopLeft: camRectTopLeft, canvasHeight: spec.canvasSize.height)
+          let minCamDim = min(rawCamCI.width, rawCamCI.height)
+          let effectiveCamShape: CameraShape =
+            (stage.cameraShape == .circle && stage.cameraCornerRadius < minCamDim * 0.5 - 1.0)
+            ? .roundedRectangle
+            : stage.cameraShape
+          let camCI: CGRect
+          if effectiveCamShape == .circle {
+            camCI = CGRect(
+              x: rawCamCI.midX - minCamDim * 0.5,
+              y: rawCamCI.midY - minCamDim * 0.5,
+              width: minCamDim,
+              height: minCamDim
+            )
+          } else {
+            camCI = rawCamCI
+          }
+          canvas = CameraRenderer.renderFloatingCamera(
+            camera,
+            over: canvas,
+            targetRectCI: camCI,
+            canvasExtent: canvasExtent,
+            transform: spec.cameraTransform,
+            opacity: effectiveCameraOpacity,
+            automaticShadowOverBackdrop: !spec.composition.background.isHidden,
+            overrideShape: effectiveCamShape,
+            overrideCornerRadiusPx: stage.cameraCornerRadius
+          )
+        }
+      }
+    } else if isSplit {
+      let hasStageChrome = spec.composition.padding > 0.0001
+        || spec.composition.cornerRadius > 0.01
+        || (spec.composition.shadowRadius > 0.01 && spec.composition.shadowOpacity > 0.001)
+
+      if !hasStageChrome {
+        // Legacy pixel-identical split path.
+        if hasScreen, let screen = screenImage {
+          let targetRect = ciRect(fromTopLeft: spec.layout.screen, canvasHeight: spec.canvasSize.height)
+          let zoomed = prepareZoomedScreen(screen)
+          let mode: FitMode = spec.aspectPolicy == .containWithBackground ? .contain : (spec.aspectPolicy == .crop ? .cover : .fillExact)
+          let fitted = placeImage(zoomed, into: targetRect, mode: mode)
+          canvas = fitted.composited(over: canvas)
+        }
+        if hasCamera, let camPane = spec.layout.camera, let camera = cameraImage {
+          let targetRect = ciRect(fromTopLeft: camPane, canvasHeight: spec.canvasSize.height)
+          let framed = CameraRenderer.renderSplitCamera(camera, into: targetRect, transform: spec.cameraTransform)
+          canvas = framed.composited(over: canvas)
+        }
+      } else {
+        let stageTopLeft = spec.composition.stageRect(in: spec.canvasSize)
+        let isHorizontal = abs(spec.layout.screen.height - spec.canvasSize.height) < 1.5
+          && spec.layout.screen.width < spec.canvasSize.width - 1
+        let fraction = isHorizontal
+          ? (spec.layout.screen.width / max(1, spec.canvasSize.width))
+          : (spec.layout.screen.height / max(1, spec.canvasSize.height))
+        let panes = FrameLayout.splitPanes(
+          in: stageTopLeft,
+          orientation: isHorizontal ? .horizontal : .vertical,
+          screenFraction: fraction
+        )
+        let stageCI = ciRect(fromTopLeft: stageTopLeft, canvasHeight: spec.canvasSize.height)
+        var stageLayer = CIImage(color: CIColor(red: 0.067, green: 0.071, blue: 0.082, alpha: 1.0))
+          .cropped(to: stageCI)
+
+        if hasScreen, let screen = screenImage {
+          let screenRectCI = ciRect(fromTopLeft: panes.screen, canvasHeight: spec.canvasSize.height)
+          let zoomed = prepareZoomedScreen(screen)
+          let mode: FitMode = spec.aspectPolicy == .containWithBackground ? .contain : (spec.aspectPolicy == .crop ? .cover : .fillExact)
+          let fitted = placeImage(zoomed, into: screenRectCI, mode: mode)
+          stageLayer = fitted.composited(over: stageLayer).cropped(to: stageCI)
+        }
+        if hasCamera, let camera = cameraImage {
+          let camRectCI = ciRect(fromTopLeft: panes.camera, canvasHeight: spec.canvasSize.height)
+          let framed = CameraRenderer.renderSplitCamera(camera, into: camRectCI, transform: spec.cameraTransform)
+          stageLayer = framed.composited(over: stageLayer).cropped(to: stageCI)
+        }
+
+        canvas = CompositionRenderer.compositeFramedLayer(
+          stageLayer,
+          over: canvas,
+          frameRectCI: stageCI,
+          canvasExtent: canvasExtent,
+          cornerRadiusRefPx: spec.composition.cornerRadius,
+          shadowRadiusRefPx: spec.composition.shadowRadius,
+          shadowOpacity: spec.composition.shadowOpacity
+        )
+      }
+    } else {
+      // 1. Floating / Solo / Camera-Off Screen Rendering.
+      if hasScreen, let screen = screenImage {
+        let zoomed = prepareZoomedScreen(screen)
+        if spec.composition.isIdentity && spec.soloLayer != .screen {
+          let targetRect = ciRect(fromTopLeft: spec.layout.screen, canvasHeight: spec.canvasSize.height)
+          let mode: FitMode = spec.aspectPolicy == .containWithBackground ? .contain : (spec.aspectPolicy == .crop ? .cover : .fillExact)
+          let fitted = placeImage(zoomed, into: targetRect, mode: mode)
+          canvas = fitted.composited(over: canvas)
+        } else {
+          let stageTopLeft = spec.composition.stageRect(in: spec.canvasSize)
+          let fillStage = spec.aspectPolicy == .crop
+          let cardTopLeft = spec.composition.fittedContentRect(sourceSize: zoomed.extent.size, in: stageTopLeft, fill: fillStage)
+          let cardCI = ciRect(fromTopLeft: cardTopLeft, canvasHeight: spec.canvasSize.height)
+          let placed = placeImage(zoomed, into: cardCI, mode: fillStage ? .cover : .fillExact)
+          canvas = CompositionRenderer.compositeFramedLayer(
+            placed,
+            over: canvas,
+            frameRectCI: cardCI,
+            canvasExtent: canvasExtent,
+            cornerRadiusRefPx: spec.composition.cornerRadius,
+            shadowRadiusRefPx: spec.composition.shadowRadius,
+            shadowOpacity: spec.composition.shadowOpacity
+          )
+        }
+      }
+
+      // 2. Floating or Solo Camera Rendering (never affected by screen zoom).
+      if spec.soloLayer != .screen, let camera = cameraImage, camera.extent.width > 0, camera.extent.height > 0 {
+        if spec.soloLayer == .camera {
+          let stageTopLeft = spec.composition.isIdentity
+            ? CGRect(origin: .zero, size: spec.canvasSize)
+            : spec.composition.stageRect(in: spec.canvasSize)
+          let stageCI = ciRect(fromTopLeft: stageTopLeft, canvasHeight: spec.canvasSize.height)
+          let framed = CameraRenderer.renderSplitCamera(camera, into: stageCI, transform: spec.cameraTransform)
+          canvas = CompositionRenderer.compositeFramedLayer(
+            framed,
+            over: canvas,
+            frameRectCI: stageCI,
+            canvasExtent: canvasExtent,
+            cornerRadiusRefPx: spec.composition.cornerRadius,
+            shadowRadiusRefPx: spec.composition.shadowRadius,
+            shadowOpacity: spec.composition.shadowOpacity
+          )
+        } else if let bubble = spec.cameraTransform.bubble, spec.layout.camera != nil {
+          let overlayTopLeft = CameraPlacementGeometry.overlayFrame(
+            for: bubble,
+            style: spec.cameraTransform.overlayStyle,
+            sourceCrop: spec.cameraTransform.sourceCrop,
+            cameraSourceSize: camera.extent.size,
+            in: spec.canvasSize
+          )
+          let targetRectCI = ciRect(fromTopLeft: overlayTopLeft, canvasHeight: spec.canvasSize.height)
+          canvas = CameraRenderer.renderFloatingCamera(
+            camera,
+            over: canvas,
+            targetRectCI: targetRectCI,
+            canvasExtent: canvasExtent,
+            transform: spec.cameraTransform,
+            opacity: spec.cameraOpacity
+          )
+        }
       }
     }
 
@@ -266,14 +604,26 @@ public final class SceneCompositor: @unchecked Sendable {
 
   private func placeImage(_ image: CIImage, into target: CGRect, mode: FitMode) -> CIImage {
     let ext = image.extent
+    guard ext.width > 0, ext.height > 0, target.width > 0, target.height > 0 else {
+      return CIImage.empty()
+    }
     let translated = image.transformed(by: CGAffineTransform(translationX: -ext.minX, y: -ext.minY))
     let sx: CGFloat
     let sy: CGFloat
     switch mode {
     case .fillExact:
-      // Uniform cover or exact fit — for Auto Frame, source aspect == target aspect so sx ≈ sy.
-      sx = target.width / ext.width
-      sy = target.height / ext.height
+      let srcAspect = ext.width / max(1e-6, ext.height)
+      let dstAspect = target.width / max(1e-6, target.height)
+      if abs(srcAspect / max(1e-6, dstAspect) - 1.0) <= 0.005 {
+        // Permit non-uniform scaling strictly for even-encoder rounding (~2px on 1080p).
+        sx = target.width / ext.width
+        sy = target.height / ext.height
+      } else {
+        // Prevent anamorphic distortion by falling back to uniform cover.
+        let s = max(target.width / ext.width, target.height / ext.height)
+        sx = s
+        sy = s
+      }
     case .contain, .cover:
       let s = mode == .cover ? max(target.width / ext.width, target.height / ext.height) : min(target.width / ext.width, target.height / ext.height)
       sx = s
@@ -286,24 +636,6 @@ public final class SceneCompositor: @unchecked Sendable {
     let transform = CGAffineTransform(scaleX: sx, y: sy)
       .concatenating(CGAffineTransform(translationX: offsetX, y: offsetY))
     return translated.transformed(by: transform).cropped(to: target)
-  }
-
-  private func placeCameraImage(_ image: CIImage, into target: CGRect, transform cam: CameraTransform) -> CIImage {
-    let ext = image.extent
-    var working = image.transformed(by: CGAffineTransform(translationX: -ext.minX, y: -ext.minY))
-    if cam.mirrored {
-      working = working.transformed(
-        by: CGAffineTransform(scaleX: -1, y: 1).concatenating(CGAffineTransform(translationX: ext.width, y: 0))
-      )
-    }
-    let frame = cam.frame(source: ext.size, pane: target.size)
-    let coverScale = frame.width / ext.width
-    let offsetX = target.minX + frame.minX
-    let offsetY = target.maxY - frame.maxY
-
-    let xform = CGAffineTransform(scaleX: coverScale, y: coverScale)
-      .concatenating(CGAffineTransform(translationX: offsetX, y: offsetY))
-    return working.transformed(by: xform).cropped(to: target)
   }
 
   /// Render the same Core Text artwork as export, centered in a small transparent strip.

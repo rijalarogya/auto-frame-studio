@@ -42,18 +42,74 @@ public struct CameraBubble: Codable, Equatable, Sendable {
 
 public struct CameraTransform: Codable, Equatable, Sendable {
   public var bubble: CameraBubble?
+  public var restingLayout: CameraRestingLayout?
+  public var savedFloatingBubble: CameraBubble?
   public var mirrored: Bool
   /// Scale multiplier >= 1.0 (1.0 = cover-fill camera pane).
   public var scale: CGFloat
   /// Normalized pan offset in [-0.5, 0.5].
   public var panX: CGFloat
   public var panY: CGFloat
+  public var overlayStyle: CameraOverlayStyle
+  public var sourceCrop: CameraSourceCrop
+  public var zoomCoordination: CameraZoomCoordination
 
-  public init(mirrored: Bool = true, scale: CGFloat = 1.0, panX: CGFloat = 0, panY: CGFloat = 0) {
+  public init(
+    mirrored: Bool = true,
+    scale: CGFloat = 1.0,
+    panX: CGFloat = 0,
+    panY: CGFloat = 0,
+    bubble: CameraBubble? = nil,
+    overlayStyle: CameraOverlayStyle = .defaultCircle,
+    sourceCrop: CameraSourceCrop = .full,
+    zoomCoordination: CameraZoomCoordination = .fixed,
+    restingLayout: CameraRestingLayout? = nil,
+    savedFloatingBubble: CameraBubble? = nil
+  ) {
     self.mirrored = mirrored
     self.scale = max(1.0, min(3.0, scale))
     self.panX = max(-0.5, min(0.5, panX))
     self.panY = max(-0.5, min(0.5, panY))
+    self.bubble = bubble
+    self.restingLayout = restingLayout
+    self.savedFloatingBubble = savedFloatingBubble
+    self.overlayStyle = overlayStyle
+    self.sourceCrop = sourceCrop
+    self.zoomCoordination = zoomCoordination
+  }
+
+  public var resolvedRestingLayout: CameraRestingLayout {
+    restingLayout ?? (bubble != nil ? .floating : .splitScreenFirst)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case bubble, restingLayout, savedFloatingBubble, mirrored, scale, panX, panY, overlayStyle, sourceCrop, zoomCoordination
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let mirrored = try container.decodeIfPresent(Bool.self, forKey: .mirrored) ?? true
+    let scale = try container.decodeIfPresent(CGFloat.self, forKey: .scale) ?? 1.0
+    let panX = try container.decodeIfPresent(CGFloat.self, forKey: .panX) ?? 0
+    let panY = try container.decodeIfPresent(CGFloat.self, forKey: .panY) ?? 0
+    let bubble = try container.decodeIfPresent(CameraBubble.self, forKey: .bubble)
+    let restingLayout = try container.decodeIfPresent(CameraRestingLayout.self, forKey: .restingLayout)
+    let savedFloatingBubble = try container.decodeIfPresent(CameraBubble.self, forKey: .savedFloatingBubble)
+    let overlayStyle = try container.decodeIfPresent(CameraOverlayStyle.self, forKey: .overlayStyle) ?? .defaultCircle
+    let sourceCrop = try container.decodeIfPresent(CameraSourceCrop.self, forKey: .sourceCrop) ?? .full
+    let zoomCoordination = try container.decodeIfPresent(CameraZoomCoordination.self, forKey: .zoomCoordination) ?? .fixed
+    self.init(
+      mirrored: mirrored,
+      scale: scale,
+      panX: panX,
+      panY: panY,
+      bubble: bubble,
+      overlayStyle: overlayStyle,
+      sourceCrop: sourceCrop,
+      zoomCoordination: zoomCoordination,
+      restingLayout: restingLayout,
+      savedFloatingBubble: savedFloatingBubble
+    )
   }
 }
 
@@ -106,6 +162,7 @@ public struct CaptureSnapshot: Codable, Equatable, Sendable {
   public let fps: Int
   public let durationSeconds: Double
   public let pauses: [PauseRange]
+  public let captureMode: CaptureMode?
 
   public init(
     canvas: CGSize,
@@ -118,7 +175,8 @@ public struct CaptureSnapshot: Codable, Equatable, Sendable {
     captureScale: CGFloat,
     fps: Int = 30,
     durationSeconds: Double,
-    pauses: [PauseRange] = []
+    pauses: [PauseRange] = [],
+    captureMode: CaptureMode? = nil
   ) {
     self.canvasWidth = canvas.width
     self.canvasHeight = canvas.height
@@ -132,6 +190,22 @@ public struct CaptureSnapshot: Codable, Equatable, Sendable {
     self.fps = fps
     self.durationSeconds = durationSeconds
     self.pauses = pauses
+    self.captureMode = captureMode
+  }
+
+  public var resolvedCaptureMode: CaptureMode {
+    if let captureMode { return captureMode }
+    if abs(sourceRect.minX) > 1.0 || abs(sourceRect.minY) > 1.0 {
+      return .autoFrame
+    }
+    if abs(guide.minX - display.bounds.minX) <= 1.0
+      && abs(guide.minY - display.bounds.minY) <= 1.0
+      && abs(guide.width - display.bounds.width) <= 1.0
+      && abs(guide.height - display.bounds.height) <= 1.0
+    {
+      return .entireScreen
+    }
+    return .window
   }
 
   public var formatLabel: String {
@@ -230,8 +304,14 @@ public struct ProjectManifest: Codable, Equatable, Sendable, Identifiable {
   public var highlightClicks: Bool?
   public var pointerPath: [ClickEvent]?
   public var zoomsJSON: Data?
+  public var zoomsEnabled: Bool?
   public var timelineJSON: Data?
   public var subtitlesJSON: Data?
+  public var compositionJSON: Data?
+  public var cameraOverridesJSON: Data?
+  public var cursorCaptureJSON: Data?
+
+  public var resolvedZoomsEnabled: Bool { zoomsEnabled ?? true }
 
   public init(
     id: UUID = UUID(),
@@ -244,7 +324,8 @@ public struct ProjectManifest: Codable, Equatable, Sendable, Identifiable {
     audioMix: AudioMixSettings = AudioMixSettings(),
     aspectPolicy: AspectOverridePolicy = .preserveOriginal,
     revision: Int = 1,
-    exports: [ExportRecord] = []
+    exports: [ExportRecord] = [],
+    zoomsEnabled: Bool? = nil
   ) {
     self.schemaVersion = Self.currentSchemaVersion
     self.id = id
@@ -258,6 +339,7 @@ public struct ProjectManifest: Codable, Equatable, Sendable, Identifiable {
     self.aspectPolicy = aspectPolicy
     self.revision = revision
     self.exports = exports
+    self.zoomsEnabled = zoomsEnabled
   }
 
   public mutating func bumpRevision() {
@@ -386,8 +468,17 @@ extension CameraTransform {
   }
 
   public func panned(by movement: CGSize, overflow: CGSize) -> Self {
-    Self(mirrored: mirrored, scale: scale,
+    Self(
+      mirrored: mirrored,
+      scale: scale,
       panX: overflow.width > 0.01 ? panX + movement.width / overflow.width : 0,
-      panY: overflow.height > 0.01 ? panY + movement.height / overflow.height : 0)
+      panY: overflow.height > 0.01 ? panY + movement.height / overflow.height : 0,
+      bubble: bubble,
+      overlayStyle: overlayStyle,
+      sourceCrop: sourceCrop,
+      zoomCoordination: zoomCoordination,
+      restingLayout: restingLayout,
+      savedFloatingBubble: savedFloatingBubble
+    )
   }
 }

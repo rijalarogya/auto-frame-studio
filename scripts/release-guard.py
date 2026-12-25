@@ -12,14 +12,38 @@ os.chdir(ROOT)
 LIST = "scripts/public-files.txt"
 FILES = set(Path(LIST).read_text().splitlines())
 IMAGES = {
-    "docs/images/editor.jpg": "sha256:08969d9d79b8c67c21cbf218bda653c355a72252657de83d55386a05ade94664",
-    "docs/images/export.jpg": "sha256:3fa7b496834d96fce3290e9655d531aa301d6aa1e6b873c1f03941fce12e18cf",
-    "docs/images/guide.jpg": "sha256:f9860e1a742cbd02b58853e6d6cc8a102cb4218673ab36e9abb04492f4d693ff",
-    "docs/images/setup.jpg": "sha256:0c9e411b4116a71b7fd67408af2934e27f4cbe6a181931618bd178be26d2447f",
-    "docs/images/subtitles.jpg": "sha256:681d7a4c8c3491d47461339336ef045d9a7dc4c9582bd41fe3f74c34a59d0e58",
-    "docs/images/auto-frame-controls.jpg": "sha256:b4e1e5d8acf37827a409967c8d5be174ec3aa0b0d64be8b42f38d81e012878b7",
-    "docs/images/window-circle.png": "sha256:154fdcbba732c5f373aa76658a4907ed76380a147a5a613e0714b0cd71338750",
-    "docs/images/window-split.png": "sha256:a767ad77949a29bcbdbfddf6dc076350ee94c5a5950d2c96ee9a1d59e4448fef",
+    "docs/images/editor.jpg": {
+        "sha256:08969d9d79b8c67c21cbf218bda653c355a72252657de83d55386a05ade94664",
+        "sha256:b695c4d6a65b63382c61ae4c49286548362969fbc363b6afb9e6b54637fbc2a7",
+    },
+    "docs/images/camera-floating.jpg": {
+        "sha256:7b9bae41ae6acc432c476036ac50d76cd82a7a2ef40a9675313c5b265354540d",
+    },
+    "docs/images/composition.jpg": {
+        "sha256:9b0412ce0863f3fc8828768913e56d481e5c213cb7bedc0fdc2adab56fa598ee",
+    },
+    "docs/images/export.jpg": {
+        "sha256:3fa7b496834d96fce3290e9655d531aa301d6aa1e6b873c1f03941fce12e18cf",
+    },
+    "docs/images/guide.jpg": {
+        "sha256:f9860e1a742cbd02b58853e6d6cc8a102cb4218673ab36e9abb04492f4d693ff",
+    },
+    "docs/images/setup.jpg": {
+        "sha256:0c9e411b4116a71b7fd67408af2934e27f4cbe6a181931618bd178be26d2447f",
+    },
+    "docs/images/subtitles.jpg": {
+        "sha256:681d7a4c8c3491d47461339336ef045d9a7dc4c9582bd41fe3f74c34a59d0e58",
+        "sha256:335b12bae47be6fe8c3f130b47ca7ce67fab9a09518c24dec89ba522fe02200e",
+    },
+    "docs/images/auto-frame-controls.jpg": {
+        "sha256:b4e1e5d8acf37827a409967c8d5be174ec3aa0b0d64be8b42f38d81e012878b7",
+    },
+    "docs/images/window-circle.png": {
+        "sha256:154fdcbba732c5f373aa76658a4907ed76380a147a5a613e0714b0cd71338750",
+    },
+    "docs/images/window-split.png": {
+        "sha256:a767ad77949a29bcbdbfddf6dc076350ee94c5a5950d2c96ee9a1d59e4448fef",
+    },
 }
 FIXED = {*IMAGES, "LICENSE", LIST, ".gitignore", "README.md", "Package.swift", "docs/PRODUCT-NOTES.md", "docs/RELEASE.md",
          "scripts/build-app.sh", "scripts/package.sh", "scripts/release-guard.py"}
@@ -46,7 +70,7 @@ def git(*args):
 
 def scan(name, data):
     if name in IMAGES:
-        check("sha256:" + hashlib.sha256(data).hexdigest() == IMAGES[name],
+        check("sha256:" + hashlib.sha256(data).hexdigest() in IMAGES[name],
               name + " requires a new privacy review")
         return
     check(len(data) <= 512 * 1024 and b"\0" not in data, name + " is binary or oversized")

@@ -131,11 +131,12 @@ struct SetupView: View {
                   .monospacedDigit()
                   Slider(
                     value: $state.screenFraction,
-                    in: 0.25...0.85,
+                    in: state.activeSplitFractionRange,
                     onEditingChanged: { editing in
                       state.setAdjustingScreenFraction(editing)
                     }
                   )
+                  .id(state.captureMode == .autoFrame)
                   .accessibilityLabel("Screen share")
                 }
               }
@@ -170,7 +171,7 @@ struct SetupView: View {
                   }
                 }
               }
-              if state.preview.displayStandby && !state.showsCircle {
+              if state.preview.displayStandby {
                 setting("Record floating controls", "pip", $state.includeFloatingMonitor)
                   .help("The system picker includes windows on the captured display. Leave off for a clean screen (controls live in ● REC in the menu bar, your other display if connected, or the Dock).")
               }
@@ -264,8 +265,8 @@ struct SetupView: View {
       state.statusMessage = nil
       state.captureMode = mode
       if mode == .autoFrame { onToggleGuide() }
-      else if state.preview.needsSource || state.preview.shared != nil { state.chooseSource() }
-      else if mode == .window { state.screenRefresh += 1 }
+      // Only explicit source controls open the system picker.
+      else if mode == .window, !state.preview.needsSource, state.preview.shared == nil { state.screenRefresh += 1 }
     } label: {
       HStack(spacing: 7) {
         Image(systemName: symbol)
@@ -391,40 +392,203 @@ struct CompositionPreview: View {
       let scale = min(proxy.size.width / canvas.width, proxy.size.height / canvas.height)
       let width = canvas.width * scale
       let height = canvas.height * scale
-      if let layout = state.currentLayout {
-        ZStack(alignment: .topLeading) {
-          pane(state.preview.screen, rect: layout.screen, scale: scale, camera: false)
-          if state.showsCircle {
-            MovableCamera(state: state, size: CGSize(width: width, height: height))
-          } else if let camera = layout.camera {
-            pane(state.preview.camera, rect: camera, scale: scale, camera: true)
-            if !compact {
-              let vertical = state.orientation == .vertical
-              Capsule().fill(.white)
-                .frame(width: vertical ? 32 : 6, height: vertical ? 6 : 32)
-                .shadow(color: .black.opacity(0.65), radius: 3)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .position(x: vertical ? width/2 : layout.screen.maxX * scale,
-                          y: vertical ? layout.screen.maxY * scale : height/2)
-                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("canvas")).onChanged { value in
-                  state.setAdjustingScreenFraction(true)
-                  state.screenFraction = vertical ? value.location.y / max(1,height) : value.location.x / max(1,width)
-                }.onEnded { _ in
-                  state.setAdjustingScreenFraction(false)
-                })
-                .help("Drag to resize")
-            }
-          }
-        }
-        .frame(width: width, height: height, alignment: .topLeading)
-        .coordinateSpace(name: "canvas")
-        .clipShape(RoundedRectangle(cornerRadius: compact ? 5 : 12))
-        .overlay(RoundedRectangle(cornerRadius: compact ? 5 : 12).strokeBorder(.white.opacity(0.12)))
-        .shadow(color: .black.opacity(0.3), radius: compact ? 0 : 18, y: 6)
-        .position(x: proxy.size.width/2, y: proxy.size.height/2)
+      if width > 0, height > 0 {
+        previewContent(canvas: canvas, scale: scale, width: width, height: height)
+          .frame(width: width, height: height, alignment: .topLeading)
+          .coordinateSpace(name: "canvas")
+          .clipShape(RoundedRectangle(cornerRadius: compact ? 5 : 12))
+          .overlay(RoundedRectangle(cornerRadius: compact ? 5 : 12).strokeBorder(.white.opacity(0.12)))
+          .shadow(color: .black.opacity(0.3), radius: compact ? 0 : 18, y: 6)
+          .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
       }
     }
+  }
+
+  @ViewBuilder
+  private func previewContent(canvas: CGSize, scale: CGFloat, width: CGFloat, height: CGFloat) -> some View {
+    if state.showsCircle {
+      ZStack(alignment: .topLeading) {
+        PreviewSurface(source: state.preview.screen, camera: false, compact: compact, state: state)
+          .frame(width: width, height: height)
+          .clipped()
+        MovableCamera(state: state, size: CGSize(width: width, height: height))
+      }
+    } else if state.captureMode != .autoFrame && state.cameraEnabled {
+      balancedSplitPreview(canvas: canvas, scale: scale, width: width, height: height)
+    } else if let layout = state.currentLayout {
+      ZStack(alignment: .topLeading) {
+        pane(state.preview.screen, rect: layout.screen, scale: scale, camera: false)
+        if let camera = layout.camera {
+          pane(state.preview.camera, rect: camera, scale: scale, camera: true)
+          if !compact {
+            let vertical = state.orientation == .vertical
+            Capsule().fill(.white)
+              .frame(width: vertical ? 32 : 6, height: vertical ? 6 : 32)
+              .shadow(color: .black.opacity(0.65), radius: 3)
+              .frame(width: 44, height: 44)
+              .contentShape(Rectangle())
+              .position(x: vertical ? width / 2 : layout.screen.maxX * scale,
+                        y: vertical ? layout.screen.maxY * scale : height / 2)
+              .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("canvas")).onChanged { value in
+                state.setAdjustingScreenFraction(true)
+                state.screenFraction = vertical ? value.location.y / max(1, height) : value.location.x / max(1, width)
+              }.onEnded { _ in
+                state.setAdjustingScreenFraction(false)
+              })
+              .help("Drag to resize")
+          }
+        }
+      }
+    }
+  }
+
+  private var screenSourceAspectSize: CGSize {
+    if let img = state.preview.screen.image, img.width > 0, img.height > 0 {
+      return CGSize(width: img.width, height: img.height)
+    }
+    if state.captureMode == .window, let frame = state.selectedWindow?.frame,
+       frame.width > 0, frame.height > 0 {
+      return frame.size
+    }
+    let bounds = state.selectedDisplay.bounds.size
+    return (bounds.width > 0 && bounds.height > 0) ? bounds : CGSize(width: 16, height: 9)
+  }
+
+  private var cameraSourceAspectSize: CGSize {
+    if let img = state.preview.camera.image, img.width > 0, img.height > 0 {
+      return CGSize(width: img.width, height: img.height)
+    }
+    return CGSize(width: 1280, height: 720)
+  }
+
+  @ViewBuilder
+  private func balancedSplitPreview(canvas: CGSize, scale: CGFloat, width: CGFloat, height: CGFloat) -> some View {
+    let cameraShare = 1.0 - state.screenFraction
+    let stageRect = CompositionSettings.balancedSplitDefault(splitCameraShare: cameraShare).stageRect(in: canvas)
+    let screenAspect = screenSourceAspectSize
+    let cameraAspect = cameraSourceAspectSize
+    let split = SplitStageGeometry.solve(
+      canvasSize: canvas,
+      stageRect: stageRect,
+      screenSourceSize: screenAspect,
+      cameraSourceSize: cameraAspect,
+      cameraShare: cameraShare,
+      cameraFirst: false,
+      isHiddenBackground: false,
+      cornerRadiusRef1080: CompositionSettings.visibleChromeCornerRadius
+    )
+    let cardRadius = split.cardCornerRadius * scale
+    let isVertical = split.orientation == .vertical
+    let cardShape = RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+
+    ZStack(alignment: .topLeading) {
+      SonomaMeadowPreviewBackdrop(portrait: canvas.height > canvas.width)
+        .frame(width: width, height: height)
+
+      // Pass 1: card shadows underneath so adjacent cards never darken each other.
+      cardShape
+        .fill(Color.black.opacity(0.95))
+        .padding(1)
+        .frame(width: split.screenRect.width * scale, height: split.screenRect.height * scale)
+        .shadow(color: .black.opacity(compact ? 0.25 : 0.42), radius: compact ? 3 : 12, y: compact ? 1 : 5)
+        .offset(x: split.screenRect.minX * scale, y: split.screenRect.minY * scale)
+        .allowsHitTesting(false)
+      cardShape
+        .fill(Color.black.opacity(0.95))
+        .padding(1)
+        .frame(width: split.cameraRect.width * scale, height: split.cameraRect.height * scale)
+        .shadow(color: .black.opacity(compact ? 0.25 : 0.42), radius: compact ? 3 : 12, y: compact ? 1 : 5)
+        .offset(x: split.cameraRect.minX * scale, y: split.cameraRect.minY * scale)
+        .allowsHitTesting(false)
+
+      // Pass 2: rounded cards on top.
+      balancedCard(state.preview.screen, rect: split.screenRect, scale: scale, cornerRadius: cardRadius, camera: false)
+      balancedCard(state.preview.camera, rect: split.cameraRect, scale: scale, cornerRadius: cardRadius, camera: true)
+
+      if !compact {
+        let handleX = isVertical
+          ? split.screenRect.midX * scale
+          : ((split.screenRect.maxX + split.cameraRect.minX) * 0.5) * scale
+        let handleY = isVertical
+          ? ((split.screenRect.maxY + split.cameraRect.minY) * 0.5) * scale
+          : split.screenRect.midY * scale
+
+        Capsule()
+          .fill(.white)
+          .frame(width: isVertical ? 32 : 6, height: isVertical ? 6 : 32)
+          .shadow(color: .black.opacity(0.65), radius: 3)
+          .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
+          .position(x: handleX, y: handleY)
+          .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .named("canvas"))
+              .onChanged { value in
+                state.setAdjustingScreenFraction(true)
+                let minShare = CompositionSettings.splitCameraShareRange.lowerBound
+                let maxShare = CompositionSettings.splitCameraShareRange.upperBound
+                let minCamSplit = SplitStageGeometry.solve(
+                  canvasSize: canvas,
+                  stageRect: stageRect,
+                  screenSourceSize: screenAspect,
+                  cameraSourceSize: cameraAspect,
+                  cameraShare: minShare,
+                  cameraFirst: false,
+                  isHiddenBackground: false,
+                  cornerRadiusRef1080: CompositionSettings.visibleChromeCornerRadius
+                )
+                let maxCamSplit = SplitStageGeometry.solve(
+                  canvasSize: canvas,
+                  stageRect: stageRect,
+                  screenSourceSize: screenAspect,
+                  cameraSourceSize: cameraAspect,
+                  cameraShare: maxShare,
+                  cameraFirst: false,
+                  isHiddenBackground: false,
+                  cornerRadiusRef1080: CompositionSettings.visibleChromeCornerRadius
+                )
+                let range = state.activeSplitFractionRange
+                if isVertical {
+                  let yMin = ((maxCamSplit.screenRect.maxY + maxCamSplit.cameraRect.minY) * 0.5) * scale
+                  let yMax = ((minCamSplit.screenRect.maxY + minCamSplit.cameraRect.minY) * 0.5) * scale
+                  if yMax - yMin > 1 {
+                    let u = min(1, max(0, (value.location.y - yMin) / (yMax - yMin)))
+                    state.screenFraction = range.lowerBound + u * (range.upperBound - range.lowerBound)
+                  } else {
+                    state.screenFraction = value.location.y / max(1, height)
+                  }
+                } else {
+                  let xMin = ((maxCamSplit.screenRect.maxX + maxCamSplit.cameraRect.minX) * 0.5) * scale
+                  let xMax = ((minCamSplit.screenRect.maxX + minCamSplit.cameraRect.minX) * 0.5) * scale
+                  if xMax - xMin > 1 {
+                    let u = min(1, max(0, (value.location.x - xMin) / (xMax - xMin)))
+                    state.screenFraction = range.lowerBound + u * (range.upperBound - range.lowerBound)
+                  } else {
+                    state.screenFraction = value.location.x / max(1, width)
+                  }
+                }
+              }
+              .onEnded { _ in
+                state.setAdjustingScreenFraction(false)
+              }
+          )
+          .help("Drag to resize")
+      }
+    }
+  }
+
+  private func balancedCard(
+    _ source: PreviewPane,
+    rect: CGRect,
+    scale: CGFloat,
+    cornerRadius: CGFloat,
+    camera: Bool
+  ) -> some View {
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    return PreviewSurface(source: source, camera: camera, compact: compact, state: state)
+      .frame(width: rect.width * scale, height: rect.height * scale)
+      .clipShape(shape)
+      .overlay(shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
+      .offset(x: rect.minX * scale, y: rect.minY * scale)
   }
 
   private func pane(_ source: PreviewPane, rect: CGRect, scale: CGFloat, camera: Bool) -> some View {
@@ -435,35 +599,119 @@ struct CompositionPreview: View {
   }
 }
 
+private struct SonomaMeadowPreviewBackdrop: View {
+  let portrait: Bool
+  @State private var wallpaper: CGImage?
+
+  var body: some View {
+    AppTheme.windowBackground
+      .overlay {
+        if let wallpaper {
+          Image(decorative: wallpaper, scale: 1).resizable()
+        }
+      }
+      .task(id: portrait) {
+        // Match the editor without rendering a new wallpaper on every window resize.
+        let size = portrait ? CGSize(width: 540, height: 960) : CGSize(width: 960, height: 540)
+        let image = await Task.detached(priority: .userInitiated) {
+          CompositionRenderer.wallpaperThumbnail(preset: .sonomaMeadow, size: size)
+        }.value
+        guard !Task.isCancelled else { return }
+        wallpaper = image
+      }
+  }
+}
+
 // Keep the gesture in a fixed coordinate space even as the camera moves.
-// Only the circle needs to redraw during a drag. Commit once on mouse-up.
+// Reuse CameraPlacementGeometry so grab offset is preserved with zero snapping.
 private struct MovableCamera: View {
   @Bindable var state: StudioState
   let size: CGSize
-  @GestureState private var translation = CGSize.zero
+  @Environment(\.displayScale) private var displayScale
+  @State private var dragStart: (bubble: CameraBubble, grabOffset: CGSize)?
+  @State private var draftBubble: CameraBubble?
+
+  private func snap(_ value: CGFloat) -> CGFloat {
+    let scale = max(1, displayScale)
+    return (value * scale).rounded() / scale
+  }
 
   var body: some View {
-    let bubble = state.bubble
-    let rect = bubble.moved(by: translation, in: size).frame(in: size)
-    Color.clear.overlay {
-      PreviewSurface(source: state.preview.camera, camera: true, compact: true, state: state)
-        .allowsHitTesting(false)
+    let activeBubble = draftBubble ?? state.bubble
+    let videoRect = CGRect(origin: .zero, size: size)
+    let rect = activeBubble.frame(in: size)
+    let scale = max(1, displayScale)
+    let snappedW = snap(rect.width)
+    let snappedH = snap(rect.height)
+    let maxX = max(0, floor((size.width - snappedW) * scale) / scale)
+    let maxY = max(0, floor((size.height - snappedH) * scale) / scale)
+    let snappedX = min(maxX, max(0, snap(rect.minX)))
+    let snappedY = min(maxY, max(0, snap(rect.minY)))
+
+    if snappedW > 1, snappedH > 1 {
+      Color.clear
+        .background {
+          Circle()
+            .fill(Color.black.opacity(0.95))
+            .padding(1)
+            .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+            .allowsHitTesting(false)
+        }
+        .overlay {
+          PreviewSurface(source: state.preview.camera, camera: true, compact: true, state: state, circular: true)
+            .allowsHitTesting(false)
+        }
+        .overlay {
+          Circle()
+            .strokeBorder(Color.white.opacity(0.24), lineWidth: 1.5)
+            .allowsHitTesting(false)
+        }
+        .frame(width: snappedW, height: snappedH)
+        .contentShape(Circle())
+        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("canvas"))
+          .onChanged { event in
+            let start: (bubble: CameraBubble, grabOffset: CGSize)
+            if let existing = dragStart {
+              start = existing
+            } else {
+              let initial = state.bubble
+              let startRect = initial.frame(in: size)
+              let offset = CGSize(
+                width: event.startLocation.x - startRect.minX,
+                height: event.startLocation.y - startRect.minY
+              )
+              start = (initial, offset)
+              dragStart = start
+            }
+            draftBubble = CameraPlacementGeometry.draggedBubble(
+              from: start.bubble,
+              grabOffsetInContainer: start.grabOffset,
+              pointerInContainer: event.location,
+              overlaySizeInCanvas: start.bubble.frame(in: size).size,
+              videoRect: videoRect,
+              canvasSize: size
+            )
+          }
+          .onEnded { event in
+            defer {
+              dragStart = nil
+              draftBubble = nil
+            }
+            guard let start = dragStart else { return }
+            state.bubble = CameraPlacementGeometry.draggedBubble(
+              from: start.bubble,
+              grabOffsetInContainer: start.grabOffset,
+              pointerInContainer: event.location,
+              overlaySizeInCanvas: start.bubble.frame(in: size).size,
+              videoRect: videoRect,
+              canvasSize: size
+            )
+          })
+        .help("Drag to move the camera")
+        .offset(x: snappedX, y: snappedY)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .transaction { $0.animation = nil }
     }
-    .frame(width: rect.width, height: rect.height)
-    .clipShape(Circle())
-    .contentShape(Circle())
-    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-      .updating($translation) { event, delta, transaction in
-        transaction.disablesAnimations = true
-        delta = event.translation
-      }
-      .onEnded { event in
-        state.bubble = bubble.moved(by: event.translation, in: size)
-      })
-    .help("Drag to move the camera")
-    .position(x: rect.midX, y: rect.midY)
-    .frame(width: size.width, height: size.height)
-    .transaction { $0.animation = nil }
   }
 }
 
@@ -472,98 +720,158 @@ private struct PreviewSurface: View {
   let camera: Bool
   let compact: Bool
   let state: StudioState
+  var circular: Bool = false
 
   @State private var demoStart: Date?
   @State private var demoFocus = CGPoint(x: 0.64, y: 0.4)
 
   var body: some View {
-    ZStack {
-      AppTheme.windowBackground
+    if camera && circular {
       if let image = source.image {
-        GeometryReader { geo in
-          if camera {
-            FramedCamera(image: image, state: state, interactive: !compact && !source.isDark)
-              .overlay {
-                if source.isDark && !compact {
-                  ViewThatFits {
-                    VStack(spacing: 8) {
-                      Text("Check the lens cover or lighting")
-                        .font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                      cameraOptions
-                    }.padding(8)
-                    cameraOptions
-                    Menu { cameraActions } label: { Image(systemName: "video.badge.ellipsis") }
-                      .fixedSize().accessibilityLabel("Camera options")
-                  }
-                  .help("The camera feed is nearly black. The preview updates automatically.")
-                }
-              }
-          } else {
-            screen(image, size: geo.size)
-          }
-        }
-      } else if !camera && (state.preview.needsSource || state.preview.displayStandby) {
-        if compact {
-          Image(systemName: "display")
-        } else {
-          let window = state.captureMode == .window
-          VStack(spacing: 12) {
-            if state.preview.displayStandby {
-              Text(state.selectedDisplay.name).font(.headline)
-              Text(standbyControlMessage)
-                .font(.callout).foregroundStyle(AppTheme.textSecondary)
-                .frame(maxWidth: 340)
-            }
-            if !state.showsCircle {
-              Button(action: state.chooseSource) {
-                Label(window ? "Choose window" : (state.preview.displayStandby ? "Change display" : "Choose display"),
-                      systemImage: window ? "macwindow" : "display")
-              }
-              .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-              .disabled(state.requestingMedia)
-            } else if !state.preview.displayStandby {
-              Image(systemName: window ? "macwindow" : "display")
-                .font(.title).foregroundStyle(AppTheme.textSecondary)
-            }
-            if state.preview.canRetryDirectAccess {
-              Button("Retry preview") { state.retryScreenPreview() }
-                .disabled(state.requestingMedia)
-            }
-          }
-          .multilineTextAlignment(.center).padding(8)
-        }
+        FramedCamera(image: image, state: state, interactive: false, circular: true)
       } else if let error = source.error {
-        if compact {
-          Image(systemName: camera ? "video.slash" : "display").help(error)
-        } else if !camera && state.captureMode == .window && state.selectedWindow == nil && !state.preview.windows.isEmpty && !state.preview.needsSource {
-          WindowPicker(state: state).frame(maxWidth: 250).padding(14)
-        } else {
-          VStack(spacing: 10) {
-            Text(error).multilineTextAlignment(.center).font(.callout)
-            HStack {
-              if camera && state.cameraAccess == .notDetermined {
-                Button("Allow camera") { Task { await state.requestInputs() } }
-                  .disabled(state.requestingMedia)
-              } else {
-                Button("Retry") {
-                  if camera { retryCamera() } else { state.screenRefresh += 1 }
-                }
-                if camera && source.denied {
-                  Button("Settings") { openPrivacy("Camera") }
-                }
-              }
-            }
-            .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-          }.padding(8)
+        ZStack {
+          Circle().fill(AppTheme.windowBackground)
+          Image(systemName: "video.slash").help(error)
         }
       } else {
-        ProgressView().controlSize(.small)
+        ZStack {
+          Circle().fill(AppTheme.windowBackground)
+          ProgressView().controlSize(.small)
+        }
+      }
+    } else {
+      ZStack {
+        AppTheme.windowBackground
+        if let image = source.image {
+          GeometryReader { geo in
+            if camera {
+              FramedCamera(image: image, state: state, interactive: !compact && !source.isDark, circular: false)
+                .overlay {
+                  if source.isDark && !compact {
+                    ViewThatFits {
+                      VStack(spacing: 8) {
+                        Text("Check the lens cover or lighting")
+                          .font(.callout).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                        cameraOptions
+                      }.padding(8)
+                      cameraOptions
+                      Menu { cameraActions } label: { Image(systemName: "video.badge.ellipsis") }
+                        .fixedSize().accessibilityLabel("Camera options")
+                    }
+                    .help("The camera feed is nearly black. The preview updates automatically.")
+                  }
+                }
+            } else {
+              screen(image, size: geo.size)
+            }
+          }
+        } else if !camera && (state.preview.needsSource || state.preview.displayStandby) {
+          if compact {
+            Image(systemName: "display")
+          } else if state.preview.displayStandby {
+            standbyOverlay
+          } else {
+            let window = state.captureMode == .window
+            VStack(spacing: 12) {
+              if !state.showsCircle {
+                Button(action: state.chooseSource) {
+                  Label(window ? "Choose window" : "Choose display",
+                        systemImage: window ? "macwindow" : "display")
+                }
+                .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+                .disabled(state.requestingMedia)
+              } else {
+                Image(systemName: window ? "macwindow" : "display")
+                  .font(.title).foregroundStyle(AppTheme.textSecondary)
+              }
+              if state.preview.canRetryDirectAccess {
+                Button("Retry preview") { state.retryScreenPreview() }
+                  .disabled(state.requestingMedia)
+              }
+            }
+            .multilineTextAlignment(.center).padding(8)
+          }
+        } else if let error = source.error {
+          if compact {
+            Image(systemName: camera ? "video.slash" : "display").help(error)
+          } else if !camera && state.captureMode == .window && state.selectedWindow == nil && !state.preview.windows.isEmpty && !state.preview.needsSource {
+            WindowPicker(state: state).frame(maxWidth: 250).padding(14)
+          } else {
+            VStack(spacing: 10) {
+              Text(error).multilineTextAlignment(.center).font(.callout)
+              HStack {
+                if camera && state.cameraAccess == .notDetermined {
+                  Button("Allow camera") { Task { await state.requestInputs() } }
+                    .disabled(state.requestingMedia)
+                } else {
+                  Button("Retry") {
+                    if camera { retryCamera() } else { state.screenRefresh += 1 }
+                  }
+                  if camera && source.denied {
+                    Button("Settings") { openPrivacy("Camera") }
+                  }
+                }
+              }
+              .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+            }.padding(8)
+          }
+        } else {
+          ProgressView().controlSize(.small)
+        }
+      }
+    }
+  }
+
+  private var standbyOverlay: some View {
+    VStack(spacing: 0) {
+      Spacer(minLength: state.showsCircle ? 16 : 8)
+      VStack(spacing: 10) {
+        Text(state.selectedDisplay.name)
+          .font(.headline)
+        Text(standbyControlMessage)
+          .font(.callout)
+          .foregroundStyle(AppTheme.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: 340)
+        VStack(spacing: 8) {
+          if !state.showsCircle {
+            Button(action: state.chooseSource) {
+              Label("Change display", systemImage: "display")
+            }
+            .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+            .disabled(state.requestingMedia)
+          }
+          Button(action: state.manageScreenAccess) {
+            Label("Enable invisible controls (Screen Recording Access)", systemImage: "eye.slash")
+              .multilineTextAlignment(.center)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+          .disabled(state.requestingMedia)
+          .help("Grant Screen Recording Access so Studio can automatically exclude floating camera and stop controls from Entire Screen recordings.")
+          if state.preview.canRetryDirectAccess {
+            Button("Retry preview") { state.retryScreenPreview() }
+              .buttonStyle(StudioSecondaryButtonStyle(compact: true))
+              .disabled(state.requestingMedia)
+          }
+        }
+      }
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, 16)
+      .padding(.vertical, 14)
+      .background(AppTheme.sidebarBackground.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(AppTheme.border))
+      .padding(.horizontal, 12)
+      Spacer(minLength: state.showsCircle ? 84 : 8)
+      if state.showsCircle {
+        Spacer(minLength: 0)
       }
     }
   }
 
   private var standbyControlMessage: String {
-    if state.includeFloatingMonitor && !state.showsCircle {
+    if state.includeFloatingMonitor {
       return "Floating camera and stop controls will stay on screen and appear in the recording."
     }
     if state.displays.count > 1 {

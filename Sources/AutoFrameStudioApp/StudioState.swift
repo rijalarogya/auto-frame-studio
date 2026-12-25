@@ -145,15 +145,49 @@ final class StudioState {
   var horizontalScreenFraction: CGFloat = 0.65 {
     didSet { onGeometryChanged?() }
   }
+  var nonAutoFrameSplitCameraShare: CGFloat = CompositionSettings.defaultSplitCameraShare {
+    didSet {
+      let clamped = CompositionSettings.clampSplitCameraShare(nonAutoFrameSplitCameraShare)
+      if clamped != nonAutoFrameSplitCameraShare {
+        nonAutoFrameSplitCameraShare = clamped
+        return
+      }
+      onGeometryChanged?()
+    }
+  }
+
+  var activeSplitFractionRange: ClosedRange<CGFloat> {
+    if captureMode == .autoFrame {
+      return 0.25...0.85
+    }
+    let lower = 1.0 - CompositionSettings.splitCameraShareRange.upperBound
+    let upper = 1.0 - CompositionSettings.splitCameraShareRange.lowerBound
+    return lower...upper
+  }
+
+  var activeSplitScreenFraction: CGFloat {
+    get { screenFraction }
+    set { screenFraction = newValue }
+  }
 
   var screenFraction: CGFloat {
-    get { orientation == .vertical ? verticalScreenFraction : horizontalScreenFraction }
+    get {
+      if captureMode == .autoFrame {
+        return orientation == .vertical ? verticalScreenFraction : horizontalScreenFraction
+      }
+      return 1.0 - nonAutoFrameSplitCameraShare
+    }
     set {
-      let clamped = min(0.85, max(0.25, newValue))
-      if orientation == .vertical {
-        verticalScreenFraction = clamped
+      let range = activeSplitFractionRange
+      let clamped = min(range.upperBound, max(range.lowerBound, newValue))
+      if captureMode == .autoFrame {
+        if orientation == .vertical {
+          verticalScreenFraction = clamped
+        } else {
+          horizontalScreenFraction = clamped
+        }
       } else {
-        horizontalScreenFraction = clamped
+        nonAutoFrameSplitCameraShare = CompositionSettings.clampSplitCameraShare(1.0 - clamped)
       }
     }
   }
@@ -182,7 +216,13 @@ final class StudioState {
   var showsCircle: Bool { cameraEnabled && captureMode != .autoFrame && useCircle }
   var recordingCamera: CameraTransform {
     var transform = cameraTransform
-    transform.bubble = showsCircle ? bubble : nil
+    transform.restingLayout = showsCircle ? .floating : .splitScreenFirst
+    if showsCircle {
+      transform.bubble = bubble
+      transform.savedFloatingBubble = bubble
+    } else {
+      transform.bubble = nil
+    }
     return transform
   }
   // Remembered independently per orientation, default off for precise framing.

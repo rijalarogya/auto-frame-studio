@@ -8,8 +8,8 @@ import Testing
 @Suite("M5 Cut Sentence, Reopen & Export Verification")
 struct M5TimelineExportTests {
 
-  @Test("Cutting a middle range, closing, reopening, and exporting keeps voice/camera/zooms aligned and originals untouched")
-  func cutCloseReopenExport() async throws {
+  @Test("Cutting a middle range, closing, reopening, and exporting keeps voice/camera/zooms aligned and originals untouched", arguments: [1, 3])
+  func cutCloseReopenExport(cutCount: Int) async throws {
     let tempDir = FileManager.default.temporaryDirectory
       .appendingPathComponent("AutoFrameStudio-M5-\(UUID().uuidString)", isDirectory: true)
     let pkgURL = tempDir.appendingPathComponent("EditedTake.afstudio", isDirectory: true)
@@ -33,7 +33,7 @@ struct M5TimelineExportTests {
     let cameraOriginal = try Data(contentsOf: package.mediaDirectoryURL.appendingPathComponent("camera.mov"))
     let micOriginal = try Data(contentsOf: package.mediaDirectoryURL.appendingPathComponent("mic.m4a"))
 
-    // Add clicks/zooms, cut middle sentence [1.0s ... 2.0s], adjust audio mix, save & close.
+    // Add clicks/zooms, remove one second in total, adjust audio mix, save & close.
     var manifest = initialManifest
     let clicks = [
       ClickEvent(timestamp: 0.3, normalizedX: 0.25, normalizedY: 0.25),
@@ -44,8 +44,16 @@ struct M5TimelineExportTests {
     manifest.saveZoomSegments(ZoomEvaluator.buildSegments(from: clicks, strength: 1.6, holdDuration: 0.3, easeDuration: 0.1, coalesceWindow: 0.2, clipDuration: 3.0))
 
     var timeline = manifest.loadTimeline()
-    let didCut = timeline.rippleDelete(outputStart: 1.0, outputEnd: 2.0)
-    #expect(didCut)
+    // Each pair is in the shortened timeline's output clock.
+    let cuts = cutCount == 1 ? [(1.0, 2.0)] : [(0.5, 0.7), (1.0, 1.6), (1.3, 1.5)]
+    for (start, end) in cuts {
+      var edits = timeline.layers
+      try #require(edits.split(.screen, at: start, in: timeline) == true)
+      try #require(edits.split(.screen, at: end, in: timeline) == true)
+      timeline.layers = edits
+      let clip = try #require(timeline.linkedDeletionTarget(layer: .screen, at: start))
+      try #require(timeline.rippleDelete(outputStart: clip.start, outputEnd: clip.end) == true)
+    }
     manifest.saveTimeline(timeline)
     manifest.audioMix.micVolume = 1.0
     try package.saveManifest(manifest)
@@ -76,6 +84,9 @@ struct M5TimelineExportTests {
         ScreenZoomCrop(normalizedRect: ZoomEvaluator.normalizedViewport(at: t, segments: mappedZooms, clicks: mappedClicks))
       }
     )
+    let preview = try await engine.makePreviewPlayerItem(package: reopenedPkg, manifest: reopenedManifest, callbacks: callbacks)
+    let previewDuration = try await preview.asset.load(.duration)
+    #expect(abs(previewDuration.seconds - 2.0) < 0.02)
     let exported = try await engine.export(
       package: reopenedPkg,
       manifest: reopenedManifest,
@@ -86,6 +97,8 @@ struct M5TimelineExportTests {
     let asset = AVURLAsset(url: exported.outputURL)
     let outDuration = CMTimeGetSeconds(try await asset.load(.duration))
     #expect(abs(outDuration - 2.0) < 0.15)
+
+    _ = try await SyntheticScreenRecorder.extractFrame(from: exported.outputURL, at: 1.9)
 
     // Verify original media files are byte-for-byte immutable.
     #expect(try Data(contentsOf: package.mediaDirectoryURL.appendingPathComponent("screen.mov")) == screenOriginal)

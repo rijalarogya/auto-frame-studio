@@ -92,3 +92,52 @@ struct StudioRectButtonStyle: ButtonStyle {
       .contentShape(Rectangle())
   }
 }
+
+/// Full-row clickable disclosure section so clicking anywhere on the header row toggles cleanly.
+struct StudioDisclosureSection<Content: View>: View {
+  let title: String
+  @Binding var isExpanded: Bool
+  @ViewBuilder let content: () -> Content
+
+  @State private var isHovered: Bool = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Button {
+        withAnimation(.easeInOut(duration: 0.16)) {
+          isExpanded.toggle()
+        }
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: "chevron.right")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(isHovered || isExpanded ? AppTheme.textPrimary : AppTheme.textSecondary)
+            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+            .frame(width: 12, height: 12)
+          Text(title)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(isHovered || isExpanded ? AppTheme.textPrimary : AppTheme.textSecondary)
+          Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .background(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(isHovered ? Color.white.opacity(0.06) : Color.clear)
+        )
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(StudioRectButtonStyle(cornerRadius: 6, pressedFill: Color.white.opacity(0.10)))
+      .padding(.horizontal, -6)
+      .onHover { isHovered = $0 }
+      .accessibilityLabel(title)
+      .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+
+      if isExpanded {
+        content()
+          .padding(.top, 8)
+      }
+    }
+  }
+}

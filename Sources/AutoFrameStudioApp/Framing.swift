@@ -30,44 +30,57 @@ struct FramedCamera: View {
   let image: CGImage
   @Bindable var state: StudioState
   var interactive = false
+  var circular = false
   @State private var origin: CameraTransform?
 
   var body: some View {
-    GeometryReader { geo in
-      let size = geo.size
-      let cam = state.cameraTransform
-      let frame = cam.frame(source: CGSize(width: image.width, height: image.height), pane: size)
-      ZStack(alignment: .bottom) {
-        Image(decorative: image, scale: 1)
-          .resizable()
-          .frame(width: frame.width, height: frame.height)
-          .scaleEffect(x: cam.mirrored ? -1 : 1, y: 1)
-          .position(x: frame.midX, y: frame.midY)
-          .frame(width: size.width, height: size.height)
-          .clipped()
-          .contentShape(Rectangle())
-          .gesture(
-            DragGesture(minimumDistance: 2)
-              .onChanged { drag in
-                let start = origin ?? cam
-                origin = start
-                state.cameraTransform = start.panned(
-                  by: drag.translation,
-                  overflow: CGSize(width: frame.width - size.width, height: frame.height - size.height)
-                )
-              }
-              .onEnded { _ in origin = nil },
-            including: interactive ? .all : .none
-          )
+    let cam = state.cameraTransform
+    if interactive {
+      GeometryReader { geo in
+        let size = geo.size
+        let frame = cam.frame(source: CGSize(width: image.width, height: image.height), pane: size)
+        ZStack(alignment: .bottom) {
+          cameraCanvas(cam: cam)
+            .contentShape(Rectangle())
+            .gesture(
+              DragGesture(minimumDistance: 2)
+                .onChanged { drag in
+                  let start = origin ?? cam
+                  origin = start
+                  state.cameraTransform = start.panned(
+                    by: drag.translation,
+                    overflow: CGSize(width: frame.width - size.width, height: frame.height - size.height)
+                  )
+                }
+                .onEnded { _ in origin = nil }
+            )
 
-        if interactive {
           cameraControls(cam: cam, availableWidth: size.width)
             .padding(.bottom, 9)
         }
+        .frame(width: size.width, height: size.height)
       }
-      .frame(width: size.width, height: size.height)
+      .clipped()
+    } else {
+      cameraCanvas(cam: cam)
     }
-    .clipped()
+  }
+
+  private func cameraCanvas(cam: CameraTransform) -> some View {
+    Canvas { context, size in
+      guard size.width > 0, size.height > 0 else { return }
+      let frame = cam.frame(source: CGSize(width: image.width, height: image.height), pane: size)
+      guard frame.width > 0, frame.height > 0 else { return }
+      if circular {
+        context.clip(to: Path(ellipseIn: CGRect(origin: .zero, size: size)))
+      }
+      if cam.mirrored {
+        context.translateBy(x: frame.midX, y: 0)
+        context.scaleBy(x: -1, y: 1)
+        context.translateBy(x: -frame.midX, y: 0)
+      }
+      context.draw(Image(decorative: image, scale: 1).interpolation(.high), in: frame)
+    }
   }
 
   private func cameraControls(cam: CameraTransform, availableWidth: CGFloat) -> some View {

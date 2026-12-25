@@ -98,3 +98,25 @@ extension LayerAndCaptionTests {
     #expect(timeline.linkedDeletionTarget(layer: .screen, at: 3)?.sourceStart == 6)
   }
 }
+
+extension LayerAndCaptionTests {
+  @Test func repeatedSplitsAfterRippleKeepTheCorrectSideOfEachCut() throws {
+    var timeline = EditTimeline(sourceDuration: 10)
+    for (start, end) in [(0.3, 1.1), (0.6, 1.2), (2.1, 2.9)] {
+      let before = timeline.continuousRanges
+      for time in [start, end] {
+        var edits = timeline.layers
+        #expect(edits.split(.screen, at: time, in: timeline) == true)
+        timeline.layers = edits
+      }
+      #expect(timeline.continuousRanges == before)
+      let middle = try #require(timeline.linkedDeletionTarget(layer: .camera, at: start))
+      try #require(abs(middle.start - start) < 1e-9 && abs(middle.end - end) < 1e-9)
+      #expect(timeline.rippleDelete(outputStart: middle.start, outputEnd: middle.end) == true)
+      timeline = try JSONDecoder().decode(EditTimeline.self, from: JSONEncoder().encode(timeline))
+    }
+    #expect(abs(timeline.outputDuration - 7.8) < 1e-9)
+    #expect(timeline.segments.last?.end == 10)
+    #expect(timeline.segments.count == 4)
+  }
+}

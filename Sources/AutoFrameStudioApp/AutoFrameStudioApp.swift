@@ -313,7 +313,7 @@ private struct RootStudioView: View {
     let plan = RecordingPresentationPlan.make(
       source: source,
       isPicked: isPicked,
-      includeFloatingMonitor: state.includeFloatingMonitor && !state.showsCircle,
+      includeFloatingMonitor: state.includeFloatingMonitor,
       cameraEnabled: state.cameraEnabled,
       countdownSeconds: state.countdownSeconds,
       captureDisplay: region.display,
@@ -332,7 +332,7 @@ private struct RootStudioView: View {
     recordingNotice = nil
     state.statusMessage = nil
 
-    if plan.runsCameraMonitorDuringCapture {
+    if plan.runsCameraMonitorDuringCountdown || plan.runsCameraMonitorDuringCapture {
       state.preview.startMonitor()
     } else {
       state.preview.stopMonitor()
@@ -374,11 +374,17 @@ private struct RootStudioView: View {
         updateRecordingMenu(plan: plan)
 
         if !plan.showsFloatingHUDDuringCapture && !hudRevealedOnDemand {
+          if !plan.runsCameraMonitorDuringCapture {
+            state.preview.stopMonitor()
+          }
           hideFloatingRecordingHUD()
           updateRecordingMenu(plan: plan)
           // Let WindowServer composite the hidden Setup/countdown HUD before frame 1 for clean capture.
           try await Task.sleep(for: .milliseconds(50))
         } else {
+          if !plan.runsCameraMonitorDuringCapture && !hudRevealedOnDemand {
+            state.preview.stopMonitor()
+          }
           resizeFloatingRecordingHUD(plan: plan, reposition: false)
         }
         try Task.checkCancellation()
@@ -656,11 +662,11 @@ private struct RootStudioView: View {
   }
 
   private func showsCameraInHUD(plan: RecordingPresentationPlan) -> Bool {
-    guard state.cameraEnabled, hudModel.phase != .stopping else { return false }
-    if plan.allowsOnDemandHUDReveal && !hudRevealedOnDemand {
-      return false
-    }
-    return plan.runsCameraMonitorDuringCapture || hudRevealedOnDemand
+    plan.showsCameraInHUD(
+      phase: hudModel.phase,
+      cameraEnabled: state.cameraEnabled,
+      hudRevealedOnDemand: hudRevealedOnDemand
+    )
   }
 
   private func preferredHUDSize(plan: RecordingPresentationPlan) -> NSSize {
@@ -668,10 +674,13 @@ private struct RootStudioView: View {
     let withCamera = showsCameraInHUD(plan: plan)
     switch hudModel.phase {
     case .countdown:
-      if withCamera { return NSSize(width: width, height: 232) }
+      if withCamera {
+        return NSSize(width: width, height: plan.allowsOnDemandHUDReveal ? 268 : 236)
+      }
       return NSSize(width: width, height: plan.allowsOnDemandHUDReveal ? 142 : 108)
     case .starting:
-      return NSSize(width: width, height: withCamera ? 216 : 96)
+      let showStartingCamera = withCamera || (state.cameraEnabled && hudRevealedOnDemand)
+      return NSSize(width: width, height: showStartingCamera ? 216 : 96)
     case .recording:
       let bannerHeight: CGFloat = hudModel.canHideToMenuBar ? 30 : 0
       return NSSize(width: width, height: (withCamera ? 210 : 76) + bannerHeight)
@@ -798,12 +807,22 @@ private struct FloatingControls: View {
   var body: some View {
     VStack(spacing: 6) {
       if shouldShowCamera, let image = state.preview.camera.image {
-        let pane = state.currentLayout?.camera?.size ?? CGSize(width: 16, height: 9)
-        let ratio = pane.width / max(1, pane.height)
-        FramedCamera(image: image, state: state)
-          .frame(width: min(244, 132 * ratio), height: min(132, 244 / ratio))
-          .clipShape(RoundedRectangle(cornerRadius: state.showsCircle ? 66 : 10))
-          .overlay(MonitorHandle().help("Drag to move"))
+        if state.showsCircle {
+          FramedCamera(image: image, state: state, circular: true)
+            .frame(width: 132, height: 132)
+            .clipShape(Circle())
+            .overlay {
+              Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 1.5)
+            }
+            .overlay(MonitorHandle().help("Drag to move"))
+        } else {
+          let pane = state.currentLayout?.camera?.size ?? CGSize(width: 16, height: 9)
+          let ratio = pane.width / max(1, pane.height)
+          FramedCamera(image: image, state: state, circular: false)
+            .frame(width: min(244, 132 * ratio), height: min(132, 244 / ratio))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(MonitorHandle().help("Drag to move"))
+        }
       }
 
       switch model.phase {
@@ -922,11 +941,15 @@ private struct FloatingControls: View {
   }
 
   private var shouldShowCamera: Bool {
-    guard state.cameraEnabled, model.phase != .stopping, model.phase != .idle else { return false }
-    if model.isMenuBarOnlyDuringCapture && !model.canHideToMenuBar {
+    guard state.cameraEnabled else { return false }
+    switch model.phase {
+    case .countdown:
+      return true
+    case .starting, .recording:
+      return !model.isMenuBarOnlyDuringCapture || model.canHideToMenuBar
+    case .stopping, .idle:
       return false
     }
-    return true
   }
 }
 

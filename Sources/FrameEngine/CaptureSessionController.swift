@@ -593,7 +593,8 @@ public final class CaptureSessionController: NSObject, @unchecked Sendable {
       captureScale: cfg.display.scale,
       fps: cfg.fps,
       durationSeconds: max(0.033, duration),
-      pauses: finalClock.completedPauses
+      pauses: finalClock.completedPauses,
+      captureMode: cfg.source.captureMode
     )
 
     let fm = FileManager.default
@@ -605,8 +606,32 @@ public final class CaptureSessionController: NSObject, @unchecked Sendable {
     )
 
     var manifest = ProjectManifest(title: cfg.title, capture: snapshot, tracks: tracks, cameraTransform: cfg.cameraTransform)
-    if cfg.source == .entireScreen || cfg.source.isWindow {
+    if cfg.source.captureMode != .autoFrame {
       manifest.aspectPolicy = .containWithBackground
+      let splitShare = CompositionSettings.clampSplitCameraShare(1.0 - cfg.screenFraction)
+      if snapshot.cameraEnabled && cfg.cameraTransform.bubble == nil {
+        manifest.cameraTransform.restingLayout = .splitScreenFirst
+        manifest.compositionJSON = try? JSONEncoder().encode(
+          CompositionSettings.balancedSplitDefault(splitCameraShare: splitShare)
+        )
+      } else {
+        if snapshot.cameraEnabled, let bubble = cfg.cameraTransform.bubble {
+          manifest.cameraTransform.restingLayout = .floating
+          manifest.cameraTransform.savedFloatingBubble = bubble
+        }
+        manifest.compositionJSON = try? JSONEncoder().encode(
+          CompositionSettings(
+            aspectPreset: .original,
+            background: .hidden,
+            padding: 0,
+            cornerRadius: 0,
+            shadowRadius: 0,
+            shadowOpacity: 0,
+            layoutVersion: 2,
+            splitCameraShare: splitShare
+          )
+        )
+      }
     }
     try cfg.projectPackage.saveManifest(manifest)
     cfg.projectPackage.clearRecordingInProgress()

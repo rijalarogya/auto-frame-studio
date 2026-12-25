@@ -124,15 +124,18 @@ public struct FrameEvaluationCallbacks: Sendable {
   public let sourceRanges: [CMTimeRange]
   public let screenZoomAtOutputTime: @Sendable (Double) -> ScreenZoomCrop
   public let subtitleAtOutputTime: @Sendable (Double) -> SubtitleOverlayFrame?
+  public let zoomStateAtOutputTime: (@Sendable (Double) -> ZoomFrameState)?
 
   public init(
     sourceRanges: [CMTimeRange] = [],
     screenZoomAtOutputTime: @escaping @Sendable (Double) -> ScreenZoomCrop = { _ in .full },
-    subtitleAtOutputTime: @escaping @Sendable (Double) -> SubtitleOverlayFrame? = { _ in nil }
+    subtitleAtOutputTime: @escaping @Sendable (Double) -> SubtitleOverlayFrame? = { _ in nil },
+    zoomStateAtOutputTime: (@Sendable (Double) -> ZoomFrameState)? = nil
   ) {
     self.sourceRanges = sourceRanges
     self.screenZoomAtOutputTime = screenZoomAtOutputTime
     self.subtitleAtOutputTime = subtitleAtOutputTime
+    self.zoomStateAtOutputTime = zoomStateAtOutputTime
   }
 }
 
@@ -155,7 +158,7 @@ public final class ExportEngine: @unchecked Sendable {
     callbacks: FrameEvaluationCallbacks = FrameEvaluationCallbacks(),
     previewScale: CGFloat = 1
   ) async throws -> AVPlayerItem {
-    let baseSize = manifest.capture.canvasSize
+    let baseSize = manifest.loadComposition().effectiveCanvasSize(original: manifest.capture.canvasSize)
     let renderSize = CGSize(
       width: max(2, Int((baseSize.width * previewScale / 2).rounded()) * 2),
       height: max(2, Int((baseSize.height * previewScale / 2).rounded()) * 2)
@@ -210,9 +213,13 @@ public final class ExportEngine: @unchecked Sendable {
     }
 
     let effectiveCallbacks = FrameEvaluationCallbacks(
-      sourceRanges: callbacks.sourceRanges, screenZoomAtOutputTime: callbacks.screenZoomAtOutputTime,
-      subtitleAtOutputTime: { t in request.burnInSubtitles ? callbacks.subtitleAtOutputTime(t) : nil })
-    let renderSize = request.resolution.fittedSize(for: manifest.capture.canvasSize)
+      sourceRanges: callbacks.sourceRanges,
+      screenZoomAtOutputTime: callbacks.screenZoomAtOutputTime,
+      subtitleAtOutputTime: { t in request.burnInSubtitles ? callbacks.subtitleAtOutputTime(t) : nil },
+      zoomStateAtOutputTime: callbacks.zoomStateAtOutputTime
+    )
+    let effectiveBase = manifest.loadComposition().effectiveCanvasSize(original: manifest.capture.canvasSize)
+    let renderSize = request.resolution.fittedSize(for: effectiveBase)
     let (composition, videoComp, audioMix): (AVMutableComposition, AVMutableVideoComposition, AVMutableAudioMix)
     do {
       (composition, videoComp, audioMix) = try await buildComposition(
@@ -535,20 +542,51 @@ public final class ExportEngine: @unchecked Sendable {
       cursor = CMTimeAdd(cursor, clampedScreen.duration)
     }
 
-    let layout = try FrameLayout(
+    let hasCameraTrack = manifest.capture.cameraEnabled && compCameraTrack != nil
+    let cameraNaturalSize: CGSize
+    if let cSrc = srcCameraTrack {
+      let rawSize = try await cSrc.load(.naturalSize)
+      let xform = try await cSrc.load(.preferredTransform)
+      let transformed = rawSize.applying(xform)
+      let w = abs(transformed.width)
+      let h = abs(transformed.height)
+      cameraNaturalSize = (w > 0 && h > 0) ? CGSize(width: w, height: h) : CGSize(width: 1280, height: 720)
+    } else {
+      cameraNaturalSize = CGSize(width: 1280, height: 720)
+    }
+
+    let compositionSettings = manifest.loadComposition()
+    let cameraOverrides = manifest.loadCameraOverrides()
+    let splitLayout = try FrameLayout(
       canvas: renderSize,
       orientation: manifest.capture.orientation,
       screenFraction: manifest.capture.screenFraction,
-      cameraEnabled: manifest.capture.cameraEnabled && compCameraTrack != nil,
-      bubble: manifest.cameraTransform.bubble
+      cameraEnabled: hasCameraTrack,
+      bubble: nil
+    )
+    let fullCanvasLayout = try FrameLayout(
+      canvas: renderSize,
+      orientation: manifest.capture.orientation,
+      screenFraction: manifest.capture.screenFraction,
+      cameraEnabled: false
     )
 
     let screenClips = timeline.layers.clips(.screen, in: timeline)
     let cameraClips = timeline.layers.clips(.camera, in: timeline)
     let screenGaps = screenClips.filter(\.hidden)
     let cameraGaps = cameraClips.filter(\.hidden)
+    let mappedZooms = timeline.mappedZoomSegments(from: manifest.loadZoomSegments())
+    let mappedClicks = timeline.mappedClicks(from: manifest.loadClicks()).filter { click in
+      !screenGaps.contains { $0.start <= click.timestamp && click.timestamp < $0.end }
+    }
+    let mappedPointerPath = timeline.mappedClicks(from: manifest.pointerPath ?? []).filter { sample in
+      !screenGaps.contains { $0.start <= sample.timestamp && sample.timestamp < $0.end }
+    }.sorted { $0.timestamp < $1.timestamp }
+
     let cameraTransform = manifest.cameraTransform
     let aspectPolicy = manifest.aspectPolicy
+    let packageRootURL = package.rootURL
+    let zoomsEnabled = manifest.resolvedZoomsEnabled
     let instruction = AutoFrameCompositionInstruction(
       timeRange: CMTimeRange(start: .zero, duration: cursor),
       screenTrackID: compScreenTrack.trackID,
@@ -556,14 +594,55 @@ public final class ExportEngine: @unchecked Sendable {
       specProvider: { outputTime in
         let hideScreen = screenGaps.contains { $0.start <= outputTime && outputTime < $0.end }
         let hideCamera = cameraGaps.contains { $0.start <= outputTime && outputTime < $0.end }
+        var cam = cameraOverrides.resolvedTransform(atOutputTime: outputTime, timeline: timeline, global: cameraTransform)
+        var camOpacity = 1.0
+        let zoomState: ZoomFrameState = (hideScreen || !zoomsEnabled) ? .resting : (
+          callbacks.zoomStateAtOutputTime?(outputTime)
+            ?? ZoomEvaluator.evaluate(at: outputTime, segments: mappedZooms, clicks: mappedClicks, pointerPath: mappedPointerPath)
+        )
+        let rawScreenZoom = callbacks.screenZoomAtOutputTime(outputTime)
+        let effectiveScreenZoom: ScreenZoomCrop = zoomsEnabled
+          ? rawScreenZoom
+          : ScreenZoomCrop(
+            normalizedRect: CGRect(x: 0, y: 0, width: 1, height: 1),
+            highlight: rawScreenZoom.highlight,
+            intensity: rawScreenZoom.intensity
+          )
+        let frameLayout: FrameLayout
+        if compositionSettings.isBalancedV2 {
+          frameLayout = hasCameraTrack ? splitLayout : fullCanvasLayout
+        } else if hasCameraTrack, let coord = CameraPlacementGeometry.visibleOverlay(
+          camera: cam, zoom: zoomState, screenHidden: hideScreen,
+          cameraSourceSize: cameraNaturalSize, in: renderSize
+        ) {
+          cam.bubble = coord.bubble
+          camOpacity = coord.opacity
+          let overlayRect = CameraPlacementGeometry.overlayFrame(
+            for: coord.bubble,
+            style: cam.overlayStyle,
+            sourceCrop: cam.sourceCrop,
+            cameraSourceSize: cameraNaturalSize,
+            in: renderSize
+          )
+          frameLayout = fullCanvasLayout.withFloatingCamera(overlayRect, in: renderSize)
+        } else if hasCameraTrack {
+          frameLayout = splitLayout
+        } else {
+          frameLayout = fullCanvasLayout
+        }
         return SceneRenderSpec(
           canvasSize: renderSize,
-          layout: layout,
+          layout: frameLayout,
           soloLayer: hideScreen ? .camera : (hideCamera ? .screen : nil),
-          cameraTransform: cameraTransform,
-          screenZoom: callbacks.screenZoomAtOutputTime(outputTime),
+          cameraTransform: cam,
+          screenZoom: effectiveScreenZoom,
           aspectPolicy: aspectPolicy,
-          subtitle: callbacks.subtitleAtOutputTime(outputTime)
+          subtitle: callbacks.subtitleAtOutputTime(outputTime),
+          composition: compositionSettings,
+          cameraOpacity: camOpacity,
+          packageRootURL: packageRootURL,
+          zoomState: zoomState,
+          zoomsEnabled: zoomsEnabled
         )
       }
     )

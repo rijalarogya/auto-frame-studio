@@ -94,12 +94,20 @@ public struct LayerEdits: Codable, Equatable, Sendable {
   }
 }
 
+extension Array where Element == LayerClip {
+  /// Source-to-output arithmetic can put a cut a fraction of a microsecond
+  /// past the playhead. A cut belongs to the clip on its right.
+  public func clip(at time: Double) -> LayerClip? {
+    first { time + 1e-6 < $0.end } ?? last
+  }
+}
+
 extension EditTimeline {
   /// Mirror the transport Delete action. Never ripple an unlinked or only clip.
   public func linkedDeletionTarget(layer: MediaLayer, at time: Double) -> LayerClip? {
     guard layers.linked else { return nil }
     let clips = layers.clips(layer, in: self)
     guard clips.count > 1 else { return nil }
-    return clips.first { time < $0.end } ?? clips.last
+    return clips.clip(at: time)
   }
 }

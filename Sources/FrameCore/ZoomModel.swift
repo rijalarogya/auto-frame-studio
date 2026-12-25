@@ -64,6 +64,30 @@ public struct ZoomSegment: Codable, Equatable, Sendable, Identifiable {
   public var focusPoint: CGPoint { CGPoint(x: focusX, y: focusY) }
 }
 
+public struct ZoomFrameState: Equatable, Sendable {
+  public let viewport: CGRect
+  /// Eased zoom progress in `0...1` (`0` = resting, `1` = peak zoom).
+  public let progress: CGFloat
+  /// Effective zoom scale (`1.0` = resting, up to `segment.strength` at peak).
+  public let scale: CGFloat
+  /// Normalized `0...1` top-left focus point in screen space.
+  public let focusPoint: CGPoint
+
+  public init(viewport: CGRect, progress: CGFloat, scale: CGFloat, focusPoint: CGPoint) {
+    self.viewport = viewport
+    self.progress = min(1, max(0, progress))
+    self.scale = max(1, scale)
+    self.focusPoint = CGPoint(x: min(1, max(0, focusPoint.x)), y: min(1, max(0, focusPoint.y)))
+  }
+
+  public static let resting = ZoomFrameState(
+    viewport: CGRect(x: 0, y: 0, width: 1, height: 1),
+    progress: 0,
+    scale: 1,
+    focusPoint: CGPoint(x: 0.5, y: 0.5)
+  )
+}
+
 /// Evaluates click events into editable `ZoomSegment`s and computes bounded normalized viewports.
 public enum ZoomEvaluator {
   /// Builds non-overlapping `ZoomSegment`s from timestamped clicks, coalescing quick repeats
@@ -108,17 +132,16 @@ public enum ZoomEvaluator {
     return segments
   }
 
-  /// Evaluates the bounded normalized viewport `(x, y, width, height)` in `0...1` top-left space
-  /// at `time`. Returns full `(0, 0, 1, 1)` when outside all zoom segments.
-  /// Always clamps inside `[0, 1] × [0, 1]` so corner clicks never reveal out-of-bounds margins.
-  public static func normalizedViewport(
+  /// Evaluates the full zoom state (bounded normalized viewport, eased progress, scale, and focus point)
+  /// at `time`. Returns `.resting` when outside all zoom segments.
+  public static func evaluate(
     at time: Double,
     segments: [ZoomSegment],
     clicks: [ClickEvent] = [],
     pointerPath: [ClickEvent] = []
-  ) -> CGRect {
+  ) -> ZoomFrameState {
     guard let active = segments.first(where: { time >= $0.startTime && time <= $0.endTime }) else {
-      return CGRect(x: 0, y: 0, width: 1, height: 1)
+      return .resting
     }
 
     let elapsed = time - active.startTime
@@ -136,7 +159,7 @@ public enum ZoomEvaluator {
 
     let currentScale = 1 + (active.strength - 1) * progress
     guard currentScale > 1.0001 else {
-      return CGRect(x: 0, y: 0, width: 1, height: 1)
+      return .resting
     }
 
     // Optional smooth focus tracking across rapid clicks inside the same segment.
@@ -145,15 +168,20 @@ public enum ZoomEvaluator {
     func target(_ point: CGPoint) -> CGPoint {
       boundedViewport(scale: active.strength, focus: point).origin
     }
+    var rawFocus = active.focusPoint
     var focus = target(active.focusPoint)
     if active.followPointer, !pointerPath.isEmpty,
        let point = trackedFocus(at: time, segment: active, samples: pointerPath) {
+      rawFocus = point
       focus = target(point)
     } else if active.followPointer {
       let segmentClicks = clicks
         .filter { $0.timestamp >= active.startTime && $0.timestamp <= active.endTime }
         .sorted { $0.timestamp < $1.timestamp }
-      if let first = segmentClicks.first { focus = target(first.normalizedPoint) }
+      if let first = segmentClicks.first {
+        rawFocus = first.normalizedPoint
+        focus = target(first.normalizedPoint)
+      }
       for (prev, next) in zip(segmentClicks, segmentClicks.dropFirst()) {
         // Overlapping, equal-length ramps keep rapid retargets continuous
         // without relying on the order in which the player requests frames.
@@ -163,11 +191,26 @@ public enum ZoomEvaluator {
         let from = target(prev.normalizedPoint), to = target(next.normalizedPoint)
         focus.x += (to.x - from.x) * u
         focus.y += (to.y - from.y) * u
+        rawFocus.x += (next.normalizedX - prev.normalizedX) * u
+        rawFocus.y += (next.normalizedY - prev.normalizedY) * u
       }
     }
 
     let ratio = progress * active.strength / currentScale
-    return CGRect(x: focus.x * ratio, y: focus.y * ratio, width: 1 / currentScale, height: 1 / currentScale)
+    let viewport = CGRect(x: focus.x * ratio, y: focus.y * ratio, width: 1 / currentScale, height: 1 / currentScale)
+    return ZoomFrameState(viewport: viewport, progress: progress, scale: currentScale, focusPoint: rawFocus)
+  }
+
+  /// Evaluates the bounded normalized viewport `(x, y, width, height)` in `0...1` top-left space
+  /// at `time`. Returns full `(0, 0, 1, 1)` when outside all zoom segments.
+  /// Always clamps inside `[0, 1] × [0, 1]` so corner clicks never reveal out-of-bounds margins.
+  public static func normalizedViewport(
+    at time: Double,
+    segments: [ZoomSegment],
+    clicks: [ClickEvent] = [],
+    pointerPath: [ClickEvent] = []
+  ) -> CGRect {
+    evaluate(at: time, segments: segments, clicks: clicks, pointerPath: pointerPath).viewport
   }
 
   // Timestamp-based sampling keeps scrubbing, playback and export identical.

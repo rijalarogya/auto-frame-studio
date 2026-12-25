@@ -38,6 +38,14 @@ public enum CaptureSource: Equatable, Sendable {
     return false
   }
 
+  public var captureMode: CaptureMode {
+    switch self {
+    case .autoFrame: .autoFrame
+    case .entireScreen: .entireScreen
+    case .window: .window
+    }
+  }
+
   public func bounds(on display: DisplayDescriptor) throws -> CGRect {
     switch self {
     case .autoFrame(let rect):

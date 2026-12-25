@@ -1,14 +1,16 @@
 # Auto Frame Studio
 
-**Auto Frame draws a green box on your Mac so you can see exactly what will fit in your video.** Put a website inside the box, add your camera below it, and record a tutorial that’s easy to follow on a phone.
+**Auto Frame draws a green box on your Mac so you can see exactly what will fit in your video.** Put a website inside the box, add your camera beside or below it, and record a tutorial that’s easy to follow on a phone or desktop.
 
-Auto Frame Studio is a free, lightweight, open-source Mac app. Record your screen, zoom in on clicks, cut mistakes and add subtitles. Your recordings stay on your Mac. You don’t need an account.
+Auto Frame Studio is a free, lightweight, open-source Mac app. Record your screen and camera, drag or crop your camera overlay, choose a wallpaper and aspect ratio, zoom in on clicks, cut mistakes and burn in local subtitles. Your recordings stay on your Mac. You don’t need an account.
 
-**[Download Auto Frame Studio for Mac · 0.14.1 · about 3 MB](https://github.com/rijalarogya/auto-frame-studio/releases/download/v0.14.1/Auto-Frame-Studio-0.14.1-arm64.dmg)**
+**[Download Auto Frame Studio for Mac · 0.15.0 · about 4.0 MB](https://github.com/rijalarogya/auto-frame-studio/releases/download/v0.15.0/Auto-Frame-Studio-0.15.0-arm64.dmg)**
 
 Apple silicon (M1 or newer) · macOS 15 or later · [First launch help](#install-on-your-mac) · [Product notes and shortcuts](docs/PRODUCT-NOTES.md) · [All releases](https://github.com/rijalarogya/auto-frame-studio/releases)
 
-Apple hasn’t verified this community build. You may see a warning the first time you open it. [See what’s new in 0.14.1](https://github.com/rijalarogya/auto-frame-studio/releases/tag/v0.14.1).
+Apple hasn’t verified this community build. You may see a warning the first time you open it. [See what’s new in 0.15.0](https://github.com/rijalarogya/auto-frame-studio/releases/tag/v0.15.0).
+
+![Auto Frame Studio editor showing a balanced split recording over a Sonoma Meadow wallpaper with Camera layout, zoomed behavior, camera size and edge controls](docs/images/editor.jpg)
 
 ## How Auto Frame works
 
@@ -26,15 +28,15 @@ A whole desktop can be hard to read on a phone. With Auto Frame, you choose how 
 
 **Need to get back to setup?** Click **×** in the top right of the floating Auto Frame panel. You may need to choose your display again.
 
-The green line stays out of your video. The box stays in place even if you move your browser. Anything that appears inside it, including a notification, can show up in the recording.
+The green line stays out of your video. The box stays in place even if you move your browser. Anything that appears inside it, including a notification, can show up in the recording. Auto Frame takes keep their exact pre-framed split layout in the editor while letting you crop, mirror, zoom or pan your camera.
 
 ## Install on your Mac
 
 1. Open the downloaded **.dmg** file. Drag **Auto Frame Studio** into **Applications**.
-2. Open the app from **Applications**. This build has no Apple Developer ID and hasn’t been notarized by Apple.
+2. Open the app from **Applications**. This community build is ad-hoc signed. It has no Apple Developer ID or Apple notarization.
 3. If your Mac says it can’t verify the developer, check that you got the file from this project. If you trust it, go to **System Settings → Privacy & Security**, click **Open Anyway**, then confirm. A work or school Mac may block this step. If macOS reports damage or malware, stop. [Read Apple’s safety guide](https://support.apple.com/en-us/102445).
 4. Click **Allow** when your Mac asks about the camera and microphone. You can turn either one off in the app if you don’t need it.
-5. Click **Choose display** or **Choose window** to share just that source. To manage ongoing access, open **Recording → Screen Recording Access** in the menu bar. If your Mac asks you to reopen the app, quit and open it from Applications.
+5. Select **Window** or **Entire screen**, then click **Choose window** or **Choose display** to open the macOS sharing picker. To manage ongoing access, open **Recording → Screen Recording Access** in the menu bar. If your Mac asks you to reopen the app, quit and open it from Applications.
 
 **Already clicked Don’t Allow?** Open **System Settings → Privacy & Security**. Check **Camera**, **Microphone** and **Screen & System Audio Recording** separately. Turn on Auto Frame Studio for the features you want. Sharing through the picker works without ongoing screen access.
 
@@ -42,20 +44,18 @@ The green line stays out of your video. The box stays in place even if you move 
 
 | Choose | When to use it |
 | --- | --- |
-| **Auto Frame** | Show a close view of part of your screen, sized to fit your video. |
+| **Auto Frame** | Show a close view of part of your screen, sized to fit your video before you hit Record. |
 | **Window** | Show one app window. Pick it with **Choose window**. |
 | **Entire screen** | Switch between apps during a demo. Pick a display with **Choose display**. |
 
 ### Circle or Split?
 
-When you record a **Window** or the **Entire screen**, turn on **Camera** to choose a layout. Both work in vertical and horizontal videos. Here’s the same Chrome window in each layout.
+When you record a **Window** or the **Entire screen**, turn on **Camera** to choose **Circle** or **Split** before recording — and switch freely between **Floating**, **Split** and **Split Flip** afterward in the editor.
 
 | Circle | Split |
 | --- | --- |
 | ![A 28% camera circle at the bottom right of a vertical SortLens demo](docs/images/window-circle.png) | ![The same SortLens window above the camera in a 60% screen and 40% camera split](docs/images/window-split.png) |
-| Drag your face out of the way of a button. Adjust **Circle size** from 15% to 55%. | Give your camera its own space. Drag the white divider to change how much of the video each part gets. |
-
-In **Circle**, the whole window stays visible, so a wide page can leave space above and below it. You can put your camera in that space. In **Split**, use **+** or **−** to zoom your camera and drag your picture to center yourself.
+| Drag your face out of the way of a button. Adjust **Circle size** from 15% to 55%. | Give your camera its own balanced card. Adjust the split ratio in setup or after recording. |
 
 **Want viewers to read a small part of the page?** Choose [Auto Frame](#how-auto-frame-works) and fit that part inside the green box.
 
@@ -63,29 +63,45 @@ In **Circle**, the whole window stays visible, so a wide page can leave space ab
 
 Turn on **Microphone** for your voice and **System audio** for sounds from your Mac. You can turn off the camera and still narrate, or keep the camera on and mute the mic. Set a countdown and click **Start recording**.
 
-Drag the camera thumbnail to move the pause and stop buttons. When you share a whole display, look for **● REC** in the menu bar. This keeps the controls out of your video. Click the Dock icon to bring them back. Floating controls on a shared display can appear in the recording.
+Drag the camera thumbnail to move the pause and stop buttons. When you share a whole display, look for **● REC** in the menu bar so controls stay out of your video, or click the Dock icon to bring them back. You can also turn on **Record floating controls** or grant Screen Recording Access for automatic clean capture.
+
+## Frame, drag and crop your camera
+
+Open the **Camera** tab in the editor to adjust your camera without recording again:
+
+![Floating circular camera over a Sonoma Meadow wallpaper with size, 9-point quick position anchors, edge shape, crop and mirror controls](docs/images/camera-floating.jpg)
+
+- **Drag freely in the preview:** Place a floating camera anywhere with no forced snapping, tap one of the 9 **Position** anchors, or nudge with **Arrow keys** (hold **Shift** for larger steps, **Option** for 1 px precision, **Esc** to deselect).
+- **Layout and When zoomed:** Switch between **Floating**, **Split** and **Split Flip** on Window and Entire screen recordings, and choose how the camera reacts **When zoomed** (stay floating, switch to split, hide, shrink, avoid the zoom focus or move to a custom zoomed spot).
+- **Edges and Style:** Pick **Square**, **Rounded** or **Circle** edges in both Floating and Split modes, then open **Style** for custom borders and drop shadows.
+- **Visual source crop and reframing:** Click **Crop camera…** to crop your webcam feed visually with aspect locks (`Free`, `1:1`, `4:3`, `16:9`, `3:4`, `9:16`), toggle **Mirror image**, or open **Reframing** to zoom and pan.
+- **Per-clip camera overrides:** Split the timeline and choose **This clip** to customize camera placement or style for a single segment with smooth transitions across cuts.
+
+## Backgrounds and aspect ratios
+
+For **Window** and **Entire screen** takes, open **Composition** to style the frame and repurpose a recording across platforms:
+
+![Composition tab showing 11 built-in macOS-style wallpapers, custom image selection, padding, corners, shadow and aspect ratio presets](docs/images/composition.jpg)
+
+- **Backgrounds:** Pick from **11 built-in procedural wallpapers** (starting with Sonoma Meadow), choose a **Custom** image from your Mac with adjustable **Blur**, choose from **12 gradients** (with customizable stops and angle) or **18 solid studio colors**, or pick **Hidden** for an edge-to-edge frame with zero chrome.
+- **Frame controls:** Tune **Padding**, **Corners** and **Shadow** over any visible background.
+- **Aspect ratios:** Switch cleanly between **Original**, **16:9**, **9:16**, **1:1**, **4:3** and **4:5**. Horizontal and square splits keep equal-height screen and camera cards side by side; vertical splits stack your uncropped screen cleanly with your camera.
 
 ## Help viewers follow your clicks
 
 - **Show pointer** lets people see your cursor. **Highlight clicks** adds a short glow where you click.
-- **Zoom on click** brings a small button or menu closer. Your camera circle stays in place while the screen zooms. Try **1.6×** and press the little play button beside the slider to see how it feels.
-- After recording, select a block on the **Zoom** row. Change how far it zooms and how fast it moves. Turn off **Follow pointer** to stay on one spot. To add a zoom anywhere, pause there and choose **Add zoom at playhead**.
+- **Zoom on click** brings a small button or menu closer. Try **1.6×** and press the play button beside the slider in setup to preview it.
+- In the **Zoom** tab, toggle **Apply zooms** to turn all zoom animations on or off without deleting your segments. Select any zoom block to adjust strength, easing, or switch between **Follow cursor** and **Fixed** focus. Pause anywhere and choose **Add zoom at playhead** to insert a zoom manually.
 
 Click effects save the time and place of clicks inside the recorded area. Click zoom also saves up to 1.6 seconds of pointer movement after each click.
 
 ## Cut a mistake or hide the camera
 
-The blue row is your screen. The green row is your camera. Keep them **Linked** to cut both together. Pause just before a mistake, click **Split**, then split again at the end of the mistake. Select the middle piece and press **Delete** or click the trash button.
+The blue row is your screen. The green row is your camera. Keep them **Linked** to cut both together. Pause just before a mistake, click **Split** (**⌘B**), then split again at the end of the mistake. Select the middle piece and press **Delete** or click the trash button.
 
-You can also click a zoom or subtitle block on the timeline and press **Delete** or **Forward Delete**. When you’re typing a caption, Delete edits the text. Press **⌘Z** to undo.
+You can also click a zoom or subtitle block on the timeline and press **Delete** or **Forward Delete**. When you’re typing a caption, Delete edits the text. Press **⌘Z** to undo and **⇧⌘Z** to redo.
 
-![Wide video with screen and camera side by side, separate timeline rows, and camera position controls](docs/images/editor.jpg)
-
-To hide your face for part of the video, turn off **Linked**, select the camera clip and choose **Hide**. The screen fills the space. Use the speaker button to keep your voice or mute it. Choose **Restore** to bring the picture back.
-
-**Did your circle cover a button?** Open **Layout** after recording. Adjust **Circle size**, **Move circle left or right** and **Move circle up or down** until the button is visible. You can fix it without recording again.
-
-Use **Layout** to mirror, move or zoom your camera picture. Open **Audio** to adjust sound. Click the arrows beside Play to watch full screen. Press Escape to return.
+To hide your face for part of the video, turn off **Linked** (**⌘L**), select the camera clip and choose **Hide**. The screen fills the space. Use the speaker button to keep your voice or mute it. Choose **Restore** to bring the picture back. Open **Audio** to adjust microphone and system sound, or click the expand arrows beside Play (**⇧⌘F**) for full-screen preview (**Esc** to exit).
 
 ## Add subtitles
 
@@ -93,13 +109,13 @@ Use **Layout** to mirror, move or zoom your camera picture. Open **Audio** to ad
 2. Check the words and their timing. **Remove filler words** skips words like “um” in the text. It leaves your voice alone. Generated and imported subtitles show up to four words at a time.
 3. Open **Style** to change the size, color and position. Drag **Vertical position** to preview the height and release to save it. Highlight each word as you say it. Turn on **Background pill** to put a rounded box behind the words so they’re easy to read.
 
-![Four words over a vertical video with the spoken word in green and subtitle style controls on the right](docs/images/subtitles.jpg)
+![Subtitles tab showing four-word captions with green spoken-word highlighting over a split recording and style controls on the right](docs/images/subtitles.jpg)
 
 Click a color to pick one from the screen, paste a color code or save a favorite. You can also type captions yourself or use **Import SRT** on any supported Mac. An SRT file is a text file with subtitles and the time each line appears.
 
 ## Save your video
 
-Click **Export**. For a first video, try **MP4**, **1080p**, **High** and **30 fps**. You can also choose MOV, a smaller 720p video or 60 frames per second.
+Click **Export**. Export dimensions follow your active **Composition** aspect ratio. For a first video, try **MP4**, **1080p**, **High** and **30 fps**. You can also choose MOV, a smaller 720p video or 60 frames per second.
 
 - **Burn in subtitles** makes the words a permanent part of the picture.
 - **Save separate .srt file** gives you captions you can upload alongside the video.

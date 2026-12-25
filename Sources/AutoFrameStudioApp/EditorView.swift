@@ -7,14 +7,16 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum EditorInspectorTab: String, CaseIterable {
-  case layout = "Layout"
+  case camera = "Camera"
+  case composition = "Composition"
   case zoom = "Zoom"
   case subtitles = "Subtitles"
   case audio = "Audio"
 
   var icon: String {
     switch self {
-    case .layout: "square.split.1x2"
+    case .camera: "video"
+    case .composition: "aspectratio"
     case .zoom: "magnifyingglass"
     case .subtitles: "captions.bubble"
     case .audio: "waveform"
@@ -25,8 +27,11 @@ enum EditorInspectorTab: String, CaseIterable {
 private struct EditorDocumentState: Equatable, Sendable {
   var timeline: EditTimeline
   var zooms: [ZoomSegment]
+  var zoomsEnabled: Bool
   var subtitles: SubtitleTrack
   var cameraTransform: CameraTransform
+  var cameraOverrides: CameraOverrideTrack
+  var composition: CompositionSettings
   var audioMix: AudioMixSettings
   var aspectPolicy: AspectOverridePolicy
 }
@@ -39,9 +44,18 @@ struct EditorView: View {
 
   @State private var manifest: ProjectManifest?
   @State private var history: UndoHistory<EditorDocumentState>?
-  @State private var selectedTab: EditorInspectorTab = .layout
+  @State private var selectedTab: EditorInspectorTab = .camera
   @State private var hoveredTab: EditorInspectorTab?
   @State private var selectedLayer = MediaLayer.screen
+  @State private var cameraScopeIsSegment: Bool = false
+  @State private var previewZoomedPosition: Bool = false
+  @State private var selectedCameraOverlay: Bool = false
+  @State private var liveDragBubble: CameraBubble?
+  @State private var cameraSourceFrame: CGImage?
+  @State private var screenNaturalSize: CGSize = CGSize(width: 1920, height: 1080)
+  @State private var cameraNaturalSize: CGSize = CGSize(width: 1280, height: 720)
+  @State private var cameraFrameTask: Task<Void, Never>?
+  @State private var previewZoom: (@Sendable (Double) -> ZoomFrameState)?
   @State private var captionPages = SubtitleTrack()
   @State private var selectedZoomID: UUID?
   private enum TimelineTarget: Equatable { case clip, zoom(UUID), cue(UUID) }
@@ -53,6 +67,7 @@ struct EditorView: View {
   @State private var player = AVPlayer()
   @State private var originalVideoComposition: AVVideoComposition?
   @State private var cameraRefresh: Task<Void, Never>?
+  @State private var pendingVisualRefresh: Bool = false
   @State private var previewTask: Task<Void, Never>?
   @State private var editorError: String?
   @State private var timeObserver: Any?
@@ -87,12 +102,34 @@ struct EditorView: View {
       }
       cinema = false
       enteredFullScreen = false
-    } else if let window = NSApp.keyWindow {
+    } else if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+      selectedCameraOverlay = false
       playbackWindow = window
       enteredFullScreen = !window.styleMask.contains(.fullScreen)
       cinema = true
       if enteredFullScreen { window.toggleFullScreen(nil) }
     }
+  }
+
+  private func isAutoFrameTake(_ manifest: ProjectManifest) -> Bool {
+    manifest.capture.resolvedCaptureMode == .autoFrame
+  }
+
+  private func visibleInspectorTabs(for manifest: ProjectManifest) -> [EditorInspectorTab] {
+    if isAutoFrameTake(manifest) {
+      return EditorInspectorTab.allCases.filter { $0 != .composition }
+    }
+    return EditorInspectorTab.allCases
+  }
+
+  private func hasLegacyAutoFrameOverrides(manifest: ProjectManifest, doc: EditorDocumentState) -> Bool {
+    guard isAutoFrameTake(manifest) else { return false }
+    return !doc.composition.isIdentity
+      || doc.cameraTransform.bubble != nil
+      || doc.cameraTransform.restingLayout == .floating
+      || doc.cameraOverrides.overrides.contains {
+        $0.transform.bubble != nil || $0.transform.restingLayout == .floating
+      }
   }
 
   private let exportEngine = ExportEngine()
@@ -107,7 +144,7 @@ struct EditorView: View {
       if let manifest, let doc = history?.current {
         HStack(spacing: 0) {
           if !cinema {
-            leftRail
+            leftRail(manifest: manifest)
             Divider().overlay(AppTheme.border)
           }
           VStack(spacing: 0) {
@@ -136,7 +173,7 @@ struct EditorView: View {
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
-      guard let item = note.object as? AVPlayerItem, item === player.currentItem else { return }
+      guard isPlaying, previewTask == nil, let item = note.object as? AVPlayerItem, item === player.currentItem else { return }
       isPlaying = false
       seek(to: 0)
     }
@@ -146,6 +183,8 @@ struct EditorView: View {
     .onDisappear {
       previewTask?.cancel()
       cameraRefresh?.cancel()
+      pendingVisualRefresh = false
+      cameraFrameTask?.cancel()
       exportTask?.cancel()
       player.pause()
       if let obs = timeObserver {
@@ -248,9 +287,9 @@ struct EditorView: View {
 
   // MARK: - Left Rail
 
-  private var leftRail: some View {
+  private func leftRail(manifest: ProjectManifest) -> some View {
     VStack(spacing: 8) {
-      ForEach(EditorInspectorTab.allCases, id: \.self) { tab in
+      ForEach(visibleInspectorTabs(for: manifest), id: \.self) { tab in
         let selected = selectedTab == tab
         let hovered = hoveredTab == tab
         Button {
@@ -261,9 +300,11 @@ struct EditorView: View {
               .font(.system(size: 16))
             Text(tab.rawValue)
               .font(.system(size: 10, weight: .medium))
+              .lineLimit(1)
+              .minimumScaleFactor(0.9)
           }
           .foregroundStyle(selected ? AppTheme.accent : (hovered ? AppTheme.textPrimary : AppTheme.textSecondary))
-          .frame(width: 62, height: 54)
+          .frame(width: 72, height: 54)
           .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
               .fill(selected ? AppTheme.accentMuted : (hovered ? AppTheme.surface : Color.clear))
@@ -288,18 +329,130 @@ struct EditorView: View {
   // MARK: - Center Preview
 
   private func previewArea(manifest: ProjectManifest, doc: EditorDocumentState) -> some View {
-    VStack(spacing: 12) {
-      AVPlayerViewRepresentable(player: player)
-        .aspectRatio(manifest.capture.canvasWidth / max(1, manifest.capture.canvasHeight), contentMode: .fit)
-        .overlay {
-          if let frame = LocalTranscriber.overlayFrame(from: captionPages, at: playheadSeconds) {
-            LiveCaption(frame: frame, canvas: manifest.capture.canvasSize, drag: captionDrag)
-              .allowsHitTesting(false)
+    let effectiveCanvas = doc.composition.effectiveCanvasSize(original: manifest.capture.canvasSize)
+    let activeClip = activeCameraClip(in: doc)
+    let activeCameraHidden = activeClip?.hidden == true
+    let resolvedCam = doc.cameraOverrides.resolvedTransform(
+      atOutputTime: playheadSeconds,
+      timeline: doc.timeline,
+      global: doc.cameraTransform
+    )
+    let screenHidden = doc.timeline.layers.clips(.screen, in: doc.timeline).clip(at: playheadSeconds)?.hidden == true
+    let zoom = doc.zoomsEnabled ? (previewZoom?(playheadSeconds) ?? .resting) : .resting
+    let effectiveZoomedLayout = resolvedCam.zoomCoordination.resolvedZoomedLayout(resting: resolvedCam.resolvedRestingLayout)
+    let editingCustomZoomTarget = doc.zoomsEnabled
+      && resolvedCam.resolvedRestingLayout == .floating
+      && effectiveZoomedLayout == .floating
+      && resolvedCam.zoomCoordination.mode == .customZoomed
+      && (previewZoomedPosition || zoom.progress >= 0.5)
+
+    let overlayInfo: (bubble: CameraBubble, canvasRect: CGRect?)? = {
+      guard !cinema, manifest.capture.cameraEnabled, !activeCameraHidden else { return nil }
+      if doc.composition.isBalancedV2 {
+        let stage = StageLayoutSolver.solve(
+          canvasSize: effectiveCanvas,
+          stageRect: doc.composition.stageRect(in: effectiveCanvas),
+          screenSourceSize: screenNaturalSize,
+          cameraSourceSize: cameraNaturalSize,
+          camera: resolvedCam,
+          cameraEnabled: true,
+          screenHidden: screenHidden,
+          composition: doc.composition,
+          zoomState: zoom,
+          zoomsEnabled: doc.zoomsEnabled,
+          previewZoomTarget: previewZoomedPosition && editingCustomZoomTarget
+        )
+        guard stage.isInteractiveFloatingTarget else { return nil }
+        if let dragged = liveDragBubble {
+          return (dragged, nil)
+        }
+        let baseBubble = resolvedCam.bubble ?? resolvedCam.savedFloatingBubble ?? CameraBubble()
+        let activeBubble: CameraBubble
+        if effectiveZoomedLayout == .floating {
+          let p: CGFloat = !doc.zoomsEnabled ? 0 : (previewZoomedPosition && editingCustomZoomTarget ? 1 : zoom.progress)
+          activeBubble = CameraPlacementGeometry.coordinatedBubble(
+            resting: baseBubble,
+            coordination: resolvedCam.zoomCoordination,
+            zoomProgress: p,
+            zoomFocus: zoom.focusPoint,
+            overlayStyle: resolvedCam.overlayStyle,
+            sourceCrop: resolvedCam.sourceCrop,
+            cameraSourceSize: cameraNaturalSize,
+            in: effectiveCanvas
+          ).bubble
+        } else {
+          activeBubble = baseBubble
+        }
+        return (activeBubble, stage.cameraRect)
+      } else {
+        guard let bubble = liveDragBubble ?? CameraPlacementGeometry.visibleOverlay(
+          camera: resolvedCam,
+          zoom: zoom,
+          screenHidden: screenHidden,
+          previewZoomTarget: previewZoomedPosition && editingCustomZoomTarget,
+          cameraSourceSize: cameraNaturalSize,
+          in: effectiveCanvas
+        )?.bubble else { return nil }
+        return (bubble, nil)
+      }
+    }()
+
+    return VStack(spacing: 12) {
+      GeometryReader { geo in
+        let videoRect = CameraPlacementGeometry.fittedVideoRect(canvasSize: effectiveCanvas, in: geo.size)
+        ZStack(alignment: .topLeading) {
+          Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { selectedCameraOverlay = false }
+
+          if videoRect.width > 1, videoRect.height > 1 {
+            AVPlayerViewRepresentable(player: player)
+              .overlay {
+                if let frame = LocalTranscriber.overlayFrame(from: captionPages, at: playheadSeconds) {
+                  LiveCaption(frame: frame, canvas: effectiveCanvas, drag: captionDrag)
+                    .allowsHitTesting(false)
+                }
+              }
+              .frame(width: videoRect.width, height: videoRect.height)
+              .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+              .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppTheme.border, lineWidth: 1))
+              .position(x: videoRect.midX, y: videoRect.midY)
+          }
+
+          if let overlay = overlayInfo {
+            CameraEditorOverlay(
+              canvasSize: effectiveCanvas,
+              bubble: overlay.bubble,
+              overlayStyle: resolvedCam.overlayStyle,
+              sourceCrop: resolvedCam.sourceCrop,
+              cameraSourceSize: cameraNaturalSize,
+              explicitCanvasRect: overlay.canvasRect,
+              isSelected: selectedCameraOverlay,
+              isCustomZoomPreview: previewZoomedPosition && editingCustomZoomTarget,
+              onSelect: {
+                if isPlaying { togglePlayback() }
+                selectedCameraOverlay = true
+              },
+              onDeselect: {
+                selectedCameraOverlay = false
+              },
+              onDragChanged: { nextBubble in
+                liveDragBubble = nextBubble
+                scheduleVisualRefresh()
+              },
+              onDragEnded: { finalBubble in
+                liveDragBubble = nil
+                commitBubblePlacement(finalBubble, doc: doc, editingZoomTarget: editingCustomZoomTarget)
+              },
+              onNudge: { delta, isRepeat in
+                nudgeActiveBubble(delta: delta, isRepeat: isRepeat, doc: doc, editingZoomTarget: editingCustomZoomTarget)
+              }
+            )
           }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(AppTheme.border, lineWidth: 1))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
 
       if cinema {
         HStack(spacing: 16) {
@@ -310,7 +463,10 @@ struct EditorView: View {
                  in: 0...max(0.01, doc.timeline.outputDuration)).tint(AppTheme.accent)
           Text(formatTimecode(playheadSeconds)).monospacedDigit()
           Button(action: toggleCinema) {
-            Image(systemName: "arrow.down.right.and.arrow.up.left").frame(width: 36, height: 32)
+            Label("Exit (Esc)", systemImage: "arrow.down.right.and.arrow.up.left")
+              .font(.system(size: 12, weight: .medium))
+              .padding(.horizontal, 10)
+              .padding(.vertical, 6)
           }.keyboardShortcut(.cancelAction).help("Exit full screen")
         }.buttonStyle(.borderless).frame(maxWidth: 760)
       } else {
@@ -329,7 +485,7 @@ struct EditorView: View {
     let timeline = doc.timeline
     let linked = timeline.layers.linked
     let clips = timeline.layers.clips(selectedLayer, in: timeline)
-    let clip = clips.first { playheadSeconds < $0.end } ?? clips.last
+    let clip = clips.clip(at: playheadSeconds)
     let audio = selectedLayer == .camera ? manifest.tracks.microphoneRelativePath != nil :
       manifest.tracks.systemAudioRelativePath != nil || (!manifest.capture.cameraEnabled && manifest.tracks.microphoneRelativePath != nil)
     return HStack(spacing: 10) {
@@ -405,19 +561,23 @@ struct EditorView: View {
     let timeline = doc.timeline
     let total = max(0.001, timeline.outputDuration)
     let clips = timeline.layers.clips(layer, in: timeline)
+    let activeID = clips.clip(at: playheadSeconds)?.id
     let base = layer == .screen ? Color(red: 0.20, green: 0.38, blue: 0.50) : Color(red: 0.19, green: 0.43, blue: 0.38)
     return timelineRow(label: layer.rawValue) { width in
       ZStack(alignment: .leading) {
         Color.clear
         ForEach(clips) { clip in
           let w = max(1, width * clip.duration / total - 1)
-          let active = playheadSeconds >= clip.start && playheadSeconds < clip.end
+          let active = clip.id == activeID
           let highlight = active && (selectedLayer == layer || timeline.layers.linked)
           RoundedRectangle(cornerRadius: 4)
             .fill(clip.hidden ? AppTheme.surface : base.opacity(highlight ? 1 : 0.68))
             .overlay {
               if w > 34 {
                 HStack(spacing: 5) {
+                  if layer == .camera, doc.cameraOverrides.override(for: clip) != nil {
+                    Circle().fill(AppTheme.accent).frame(width: 5, height: 5)
+                  }
                   if clip.hidden { Image(systemName: "eye.slash") }
                   if clip.audioSilent { Image(systemName: "speaker.slash") }
                   if w > 62 { Text(String(format: "%.1fs", clip.duration)) }
@@ -432,6 +592,7 @@ struct EditorView: View {
       }
       .contentShape(Rectangle())
       .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+        selectedCameraOverlay = false
         selectedLayer = layer
         deleteTarget = .clip
         selectedZoomID = nil
@@ -489,8 +650,10 @@ struct EditorView: View {
                 )
                 .frame(width: w, height: 22)
                 .clipped()
+                .opacity(doc.zoomsEnabled ? 1.0 : 0.38)
                 .contentShape(Rectangle())
                 .onTapGesture {
+                  selectedCameraOverlay = false
                   deleteTarget = .zoom(zoom.id)
                   timelineKeys.focus()
                   selectedZoomID = zoom.id
@@ -525,6 +688,7 @@ struct EditorView: View {
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(
                   deleteTarget == .cue(cue.id) ? AppTheme.accent : .clear))
                 .onTapGesture {
+                  selectedCameraOverlay = false
                   deleteTarget = .cue(cue.id)
                   selectedZoomID = nil
                   timelineKeys.focus()
@@ -583,15 +747,86 @@ struct EditorView: View {
   // MARK: - Right Inspector
 
   private func inspectorArea(manifest: ProjectManifest, doc: EditorDocumentState) -> some View {
-    ScrollView {
+    let autoFrame = isAutoFrameTake(manifest)
+    let activeTab: EditorInspectorTab = (autoFrame && selectedTab == .composition)
+      ? (manifest.capture.cameraEnabled ? .camera : .zoom)
+      : selectedTab
+
+    return ScrollView {
       VStack(alignment: .leading, spacing: 16) {
-        Text(selectedTab.rawValue)
+        Text(activeTab.rawValue)
           .font(.system(size: 15, weight: .semibold))
           .foregroundStyle(AppTheme.textPrimary)
 
-        switch selectedTab {
-        case .layout:
-          layoutInspector(manifest: manifest, doc: doc)
+        switch activeTab {
+        case .camera:
+          let activeClip = activeCameraClip(in: doc)
+          let activeOverride = activeClip.flatMap { doc.cameraOverrides.override(for: $0) }
+          let effectiveTransform = cameraScopeIsSegment ? (activeOverride?.transform ?? doc.cameraTransform) : doc.cameraTransform
+          let clips = doc.timeline.layers.clips(.camera, in: doc.timeline)
+          let rangeLabel = activeClip.map { "\(formatTimecode($0.start)) – \(formatTimecode($0.end))" } ?? ""
+          let effectiveCanvas = doc.composition.effectiveCanvasSize(original: manifest.capture.canvasSize)
+          CameraInspectorView(
+            cameraEnabled: manifest.capture.cameraEnabled,
+            isAutoFrame: autoFrame,
+            hasLegacyAutoFrameOverrides: hasLegacyAutoFrameOverrides(manifest: manifest, doc: doc),
+            scopeIsSegment: cameraScopeIsSegment,
+            hasSegmentOverride: activeOverride != nil,
+            activeClipRangeLabel: rangeLabel,
+            hasMultipleClips: clips.count > 1,
+            canvasSize: effectiveCanvas,
+            isHiddenBackground: doc.composition.background.isHidden,
+            splitCameraShare: doc.composition.resolvedSplitCameraShare,
+            transform: effectiveTransform,
+            sourceImage: cameraSourceFrame,
+            sourceSize: cameraNaturalSize,
+            previewZoomedPosition: previewZoomedPosition,
+            onRestoreAutoFrameLayout: {
+              restoreAutoFrameLayout()
+            },
+            onSetScope: { isSegment in
+              cameraScopeIsSegment = isSegment
+              scheduleVisualRefresh()
+            },
+            onResetSegmentOverride: {
+              guard let clip = activeClip else { return }
+              updateDoc { $0.cameraOverrides.removeOverride(for: clip) }
+            },
+            onSelectRestingLayout: { newLayout in
+              selectRestingLayout(newLayout, manifest: manifest, doc: doc)
+            },
+            onChangeSplitCameraShare: { share in
+              updateDoc(coalesce: true) { state in
+                state.composition.layoutVersion = max(state.composition.layoutVersion ?? 2, 2)
+                state.composition.splitCameraShare = share
+              }
+            },
+            onChangeTransform: { coalesce, mutate in
+              updateCameraTransform(coalesce: coalesce, manifest: manifest, doc: doc, mutate)
+            },
+            onSliderEditing: handleSliderEditing,
+            onRequestSourceFrame: { loadCameraSourceFrame(manifest: manifest, doc: doc) },
+            onTogglePreviewZoomedPosition: { enabled in
+              previewZoomedPosition = enabled
+              scheduleVisualRefresh()
+            }
+          )
+        case .composition:
+          CompositionInspectorView(
+            originalCanvasSize: manifest.capture.canvasSize,
+            composition: doc.composition,
+            packageURL: package.rootURL,
+            onImportImage: { url in
+              try CompositionRenderer.importBackgroundImage(from: url, into: package)
+            },
+            onChangeComposition: { coalesce, mutate in
+              updateDoc(coalesce: coalesce) { mutate(&$0.composition) }
+            },
+            onSelectAspectPreset: { preset in
+              selectAspectPreset(preset, manifest: manifest)
+            },
+            onSliderEditing: handleSliderEditing
+          )
         case .zoom:
           zoomInspector(doc: doc)
         case .subtitles:
@@ -606,113 +841,30 @@ struct EditorView: View {
     .background(AppTheme.sidebarBackground)
   }
 
-  private func circleControl(_ title: String, _ bubble: CameraBubble,
-                             _ key: WritableKeyPath<CameraBubble, CGFloat>,
-                             _ range: ClosedRange<CGFloat> = 0...1) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text(title).font(.callout).foregroundStyle(AppTheme.textSecondary)
-      Slider(value: Binding(
-        get: { bubble[keyPath: key] },
-        set: { value in updateDoc(coalesce: true) { $0.cameraTransform.bubble?[keyPath: key] = value } }
-      ), in: range, onEditingChanged: handleSliderEditing)
-      .accessibilityLabel(title)
-    }
-  }
-
-  private func layoutInspector(manifest: ProjectManifest, doc: EditorDocumentState) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
-      Text(doc.cameraTransform.bubble != nil ? "\(manifest.capture.formatLabel) · Circle camera" : "Recorded as \(manifest.capture.formatLabel) · \(Int((manifest.capture.screenFraction * 100).rounded()))% screen")
-        .font(.system(size: 12))
-        .foregroundStyle(AppTheme.textSecondary)
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text("Aspect policy")
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(AppTheme.textSecondary)
-        Picker("Aspect policy", selection: Binding(
-          get: { doc.aspectPolicy },
-          set: { newVal in updateDoc { $0.aspectPolicy = newVal } }
-        )) {
-          Text("Preserve original").tag(AspectOverridePolicy.preserveOriginal)
-          Text("Contain with background").tag(AspectOverridePolicy.containWithBackground)
-          Text("Crop to fill").tag(AspectOverridePolicy.crop)
-        }
-        .labelsHidden()
-      }
-
-      if manifest.capture.cameraEnabled {
-        Divider().overlay(AppTheme.border)
-        if let bubble = doc.cameraTransform.bubble {
-          circleControl("Circle size", bubble, \.size, 0.15...0.55)
-          circleControl("Move circle left or right", bubble, \.x)
-          circleControl("Move circle up or down", bubble, \.y)
-          Divider().overlay(AppTheme.border)
-        }
-        Text("Camera framing")
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(AppTheme.textPrimary)
-
-        Toggle("Mirror image", isOn: Binding(
-          get: { doc.cameraTransform.mirrored },
-          set: { v in updateDoc { $0.cameraTransform.mirrored = v } }
-        ))
-        .toggleStyle(StudioSwitch())
-        .tint(AppTheme.accent)
-
-        VStack(alignment: .leading, spacing: 4) {
-          HStack {
-            Text("Scale")
-            Spacer()
-            Text("\(Int((doc.cameraTransform.scale * 100).rounded()))%")
-              .monospacedDigit()
-          }
-          .font(.system(size: 12))
-          .foregroundStyle(AppTheme.textSecondary)
-          Slider(
-            value: Binding(
-              get: { doc.cameraTransform.scale },
-              set: { v in updateDoc(coalesce: true) { $0.cameraTransform.scale = v } }
-            ),
-            in: 1.0...3.0,
-            onEditingChanged: handleSliderEditing
-          )
-          .tint(AppTheme.accent)
-        }
-
-        ForEach([true, false], id: \.self) { horizontal in
-          VStack(alignment: .leading, spacing: 2) {
-            Text(horizontal ? "Horizontal position" : "Vertical position")
-              .font(.callout).foregroundStyle(AppTheme.textSecondary)
-            Slider(
-              value: Binding(
-                get: { horizontal ? doc.cameraTransform.panX : doc.cameraTransform.panY },
-                set: { value in updateDoc(coalesce: true) {
-                  if horizontal { $0.cameraTransform.panX = value } else { $0.cameraTransform.panY = value }
-                } }
-              ),
-              in: -0.5...0.5,
-              onEditingChanged: handleSliderEditing
-            )
-          }
-        }
-        Button {
-          updateDoc {
-            if $0.cameraTransform.bubble != nil { $0.cameraTransform.bubble = CameraBubble() }
-            $0.cameraTransform.panX = 0
-            $0.cameraTransform.panY = 0
-            $0.cameraTransform.scale = 1.0
-          }
-        } label: {
-          Text("Reset framing")
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(StudioSecondaryButtonStyle(compact: true))
-      }
-    }
-  }
-
   private func zoomInspector(doc: EditorDocumentState) -> some View {
     VStack(alignment: .leading, spacing: 14) {
+      Toggle(
+        "Apply zooms",
+        isOn: Binding(
+          get: { doc.zoomsEnabled },
+          set: { enabled in
+            if !enabled && previewZoomedPosition {
+              previewZoomedPosition = false
+            }
+            updateDoc { $0.zoomsEnabled = enabled }
+          }
+        )
+      )
+      .toggleStyle(StudioSwitch())
+      .font(.system(size: 13, weight: .semibold))
+      .foregroundStyle(AppTheme.textPrimary)
+
+      if !doc.zoomsEnabled && !doc.zooms.isEmpty {
+        Text("Zooms are paused. Existing zoom segments stay on your timeline.")
+          .font(.system(size: 11))
+          .foregroundStyle(AppTheme.textSecondary)
+      }
+
       Button {
         let srcTime = doc.timeline.sourceTime(forOutputTime: playheadSeconds) ?? 0
         let seg = ZoomSegment(startTime: srcTime, endTime: min(doc.timeline.sourceDuration, srcTime + 1.4), strength: 1.6, focusX: 0.5, focusY: 0.5)
@@ -773,19 +925,33 @@ struct EditorView: View {
                 )
                 Text(String(format: "%.2fs", seg.easeDuration)).monospacedDigit()
               }.font(.callout)
-              Toggle("Follow pointer", isOn: Binding(
-                get: { seg.followPointer },
-                set: { newVal in
-                  updateDoc { state in
-                    if let idx = state.zooms.firstIndex(where: { $0.id == seg.id }) {
-                      state.zooms[idx].followPointer = newVal
+
+              HStack(spacing: 4) {
+                zoomModePill(title: "Follow cursor", selected: seg.followPointer) {
+                  if !seg.followPointer {
+                    updateDoc { state in
+                      if let idx = state.zooms.firstIndex(where: { $0.id == seg.id }) {
+                        state.zooms[idx].followPointer = true
+                      }
                     }
                   }
                 }
-              ))
-              .toggleStyle(StudioSwitch())
-              .tint(AppTheme.accent)
-              .controlSize(.small)
+                zoomModePill(title: "Fixed", selected: !seg.followPointer) {
+                  if seg.followPointer {
+                    updateDoc { state in
+                      if let idx = state.zooms.firstIndex(where: { $0.id == seg.id }) {
+                        state.zooms[idx].followPointer = false
+                      }
+                    }
+                  }
+                }
+              }
+              .padding(3)
+              .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                  .fill(AppTheme.windowBackground.opacity(0.6))
+                  .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(AppTheme.border, lineWidth: 1))
+              )
 
               Button("Remove zoom", role: .destructive) {
                 updateDoc { $0.zooms.removeAll { $0.id == seg.id } }
@@ -805,6 +971,23 @@ struct EditorView: View {
         }
       }
     }
+  }
+
+  private func zoomModePill(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(title)
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(selected ? AppTheme.accentForeground : AppTheme.textSecondary)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 5)
+        .background(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(selected ? AppTheme.accent : Color.clear)
+        )
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
   private func subtitleColor(_ name: String, _ hex: String, set: @escaping (inout SubtitleStyle, String) -> Void) -> some View {
@@ -1084,15 +1267,25 @@ struct EditorView: View {
     let doc = EditorDocumentState(
       timeline: loaded.loadTimeline(),
       zooms: loaded.loadZoomSegments(),
+      zoomsEnabled: loaded.resolvedZoomsEnabled,
       subtitles: loaded.loadSubtitles().paged(),
       cameraTransform: loaded.cameraTransform,
+      cameraOverrides: loaded.loadCameraOverrides(),
+      composition: loaded.loadComposition(),
       audioMix: loaded.audioMix,
       aspectPolicy: loaded.aspectPolicy
     )
     self.manifest = loaded
     self.history = UndoHistory(initial: doc)
+    if loaded.capture.cameraEnabled {
+      selectedTab = .camera
+    } else {
+      selectedTab = isAutoFrameTake(loaded) ? .zoom : .composition
+    }
     selectedLayer = .screen
+    screenNaturalSize = loaded.capture.canvasSize
     self.exportFileName = loaded.title
+    loadCameraMetadata(manifest: loaded)
 
     if timeObserver == nil {
       timeObserver = player.addPeriodicTimeObserver(
@@ -1101,7 +1294,11 @@ struct EditorView: View {
       ) { time in
         MainActor.assumeIsolated {
           let sec = CMTimeGetSeconds(time)
-          if sec.isFinite { self.playheadSeconds = sec }
+          // A paused seek is rounded to media ticks and may land on the
+          // opposite side of a cut. Keep the exact editor position instead.
+          if self.isPlaying && self.previewTask == nil && sec.isFinite {
+            self.playheadSeconds = sec
+          }
         }
       }
     }
@@ -1123,13 +1320,13 @@ struct EditorView: View {
     }
   }
 
-  private func updateDoc(coalesce: Bool = false, _ mutate: (inout EditorDocumentState) -> Void) {
+  private func updateDoc(coalesce: Bool = false, splitOnly: Bool = false, _ mutate: (inout EditorDocumentState) -> Void) {
     guard var h = history, var m = manifest else { return }
     let hBefore = h.current
     var next = hBefore
     mutate(&next)
     guard next != h.current else { return }
-    if coalesce && sliderDragActive && sliderUndoCommitted {
+    if coalesce && (!sliderDragActive || sliderUndoCommitted) {
       h.replaceCurrent(next)
     } else {
       h.commit(next)
@@ -1137,10 +1334,17 @@ struct EditorView: View {
         sliderUndoCommitted = true
       }
     }
-    let sameTracks = next.timeline == hBefore.timeline && next.zooms == hBefore.zooms &&
-      next.audioMix == hBefore.audioMix && next.aspectPolicy == hBefore.aspectPolicy
-    let captionsOnly = sameTracks && next.cameraTransform == hBefore.cameraTransform
-    let cameraOnly = sameTracks && next.subtitles == hBefore.subtitles
+    let sameTracks = next.timeline == hBefore.timeline
+      && next.zooms == hBefore.zooms
+      && next.zoomsEnabled == hBefore.zoomsEnabled
+      && next.audioMix == hBefore.audioMix
+    let captionsOnly = sameTracks && next.cameraTransform == hBefore.cameraTransform &&
+      next.cameraOverrides == hBefore.cameraOverrides && next.composition == hBefore.composition &&
+      next.aspectPolicy == hBefore.aspectPolicy
+    let visualOnly = sameTracks && next.subtitles == hBefore.subtitles
+    let prevCanvas = hBefore.composition.effectiveCanvasSize(original: m.capture.canvasSize)
+    let nextCanvas = next.composition.effectiveCanvasSize(original: m.capture.canvasSize)
+    let canvasSizeChanged = prevCanvas != nextCanvas
     history = h
 
     // Cancel stale background export immediately when user edits.
@@ -1150,7 +1354,14 @@ struct EditorView: View {
     m.cameraTransform = next.cameraTransform
     m.audioMix = next.audioMix
     m.aspectPolicy = next.aspectPolicy
-    if cameraOnly {
+    m.zoomsEnabled = next.zoomsEnabled
+    if next.cameraOverrides != hBefore.cameraOverrides {
+      m.saveCameraOverrides(next.cameraOverrides)
+    }
+    if next.composition != hBefore.composition {
+      m.saveComposition(next.composition)
+    }
+    if visualOnly {
       m.bumpRevision()
     } else {
       if !captionsOnly {
@@ -1163,8 +1374,11 @@ struct EditorView: View {
       do { try package.saveManifest(m) } catch { editorError = "Could not save changes: " + error.localizedDescription }
     }
     manifest = m
-    if cameraOnly, originalVideoComposition != nil {
-      scheduleCameraRefresh()
+    // Blade marks change selection boundaries only. Replacing the player
+    // item here interrupts playback and can reset the playhead between cuts.
+    if splitOnly { return }
+    if visualOnly, !canvasSizeChanged, originalVideoComposition != nil {
+      scheduleVisualRefresh()
       return
     }
     if captionsOnly {
@@ -1191,9 +1405,18 @@ struct EditorView: View {
   private func applyRestoredDoc(_ doc: EditorDocumentState) {
     guard var m = manifest else { return }
     exportTask?.cancel()
+    backgroundAutoExportStatus = nil
+    previewZoomedPosition = false
+    liveDragBubble = nil
+    if isAutoFrameTake(m) && selectedTab == .composition {
+      selectedTab = m.capture.cameraEnabled ? .camera : .zoom
+    }
     m.cameraTransform = doc.cameraTransform
     m.audioMix = doc.audioMix
     m.aspectPolicy = doc.aspectPolicy
+    m.zoomsEnabled = doc.zoomsEnabled
+    m.saveCameraOverrides(doc.cameraOverrides)
+    m.saveComposition(doc.composition)
     m.saveTimeline(doc.timeline)
     m.saveZoomSegments(doc.zooms)
     m.saveSubtitles(doc.subtitles)
@@ -1203,10 +1426,264 @@ struct EditorView: View {
     rebuildPreviewPlayer()
   }
 
+  private func activeCameraClip(in doc: EditorDocumentState) -> LayerClip? {
+    doc.timeline.layers.clips(.camera, in: doc.timeline).clip(at: playheadSeconds)
+  }
+
+  private func restoreAutoFrameLayout() {
+    previewZoomedPosition = false
+    selectedCameraOverlay = false
+    liveDragBubble = nil
+    updateDoc { state in
+      state.composition = .default
+      state.cameraTransform.bubble = nil
+      state.cameraTransform.restingLayout = nil
+      state.cameraTransform.savedFloatingBubble = nil
+      for idx in state.cameraOverrides.overrides.indices {
+        state.cameraOverrides.overrides[idx].transform.bubble = nil
+        state.cameraOverrides.overrides[idx].transform.restingLayout = nil
+        state.cameraOverrides.overrides[idx].transform.savedFloatingBubble = nil
+      }
+    }
+  }
+
+  private func selectRestingLayout(_ newLayout: CameraRestingLayout, manifest: ProjectManifest, doc: EditorDocumentState) {
+    if newLayout != .floating {
+      previewZoomedPosition = false
+      selectedCameraOverlay = false
+      liveDragBubble = nil
+    }
+    let applyLayout: (inout CameraTransform) -> Void = { cam in
+      switch newLayout {
+      case .floating:
+        cam.bubble = cam.savedFloatingBubble ?? CameraBubble()
+        cam.restingLayout = .floating
+      case .splitScreenFirst, .splitCameraFirst:
+        if cam.resolvedRestingLayout == .floating {
+          cam.savedFloatingBubble = cam.bubble ?? cam.savedFloatingBubble ?? CameraBubble()
+        }
+        cam.bubble = nil
+        cam.restingLayout = newLayout
+      }
+    }
+
+    if cameraScopeIsSegment, let clip = activeCameraClip(in: doc) {
+      updateDoc { state in
+        if !isAutoFrameTake(manifest) {
+          state.composition.layoutVersion = max(state.composition.layoutVersion ?? 2, 2)
+        }
+        var cam = state.cameraOverrides.override(for: clip)?.transform ?? state.cameraTransform
+        applyLayout(&cam)
+        state.cameraOverrides.setOverride(cam, for: clip)
+      }
+    } else {
+      updateDoc { state in
+        if !isAutoFrameTake(manifest) {
+          state.composition.layoutVersion = max(state.composition.layoutVersion ?? 2, 2)
+        }
+        applyLayout(&state.cameraTransform)
+      }
+    }
+  }
+
+  private func selectAspectPreset(_ preset: CanvasAspectPreset, manifest: ProjectManifest) {
+    updateDoc { state in
+      state.composition.layoutVersion = max(state.composition.layoutVersion ?? 2, 2)
+      state.composition.aspectPreset = preset
+      let newCanvas = state.composition.effectiveCanvasSize(original: manifest.capture.canvasSize)
+      if newCanvas.height > newCanvas.width, state.cameraTransform.resolvedRestingLayout == .floating {
+        let stageRect = state.composition.stageRect(in: newCanvas)
+        let floatingScreen = FloatingStageGeometry.solve(
+          canvasSize: newCanvas,
+          stageRect: stageRect,
+          screenSourceSize: screenNaturalSize
+        ).screenRect
+        let currentBubble = state.cameraTransform.bubble ?? state.cameraTransform.savedFloatingBubble ?? CameraBubble()
+        state.cameraTransform.bubble = FloatingStageGeometry.suggestedPortraitBubble(
+          from: currentBubble,
+          canvasSize: newCanvas,
+          screenRect: floatingScreen,
+          style: state.cameraTransform.overlayStyle,
+          sourceCrop: state.cameraTransform.sourceCrop,
+          cameraSourceSize: cameraNaturalSize
+        )
+      }
+    }
+  }
+
+  private func updateCameraTransform(
+    coalesce: Bool,
+    manifest: ProjectManifest,
+    doc: EditorDocumentState,
+    _ mutate: (inout CameraTransform) -> Void
+  ) {
+    let shouldOptIntoV2: (CameraTransform) -> Bool = { cam in
+      !isAutoFrameTake(manifest) && (
+        cam.zoomCoordination.zoomedLayout != nil
+          || cam.overlayStyle.splitShape != nil
+          || cam.restingLayout != nil
+      )
+    }
+
+    if cameraScopeIsSegment, let clip = activeCameraClip(in: doc) {
+      updateDoc(coalesce: coalesce) { state in
+        var cam = state.cameraOverrides.override(for: clip)?.transform ?? state.cameraTransform
+        mutate(&cam)
+        if shouldOptIntoV2(cam) {
+          state.composition.layoutVersion = max(state.composition.layoutVersion ?? 2, 2)
+        }
+        state.cameraOverrides.setOverride(cam, for: clip)
+      }
+    } else {
+      updateDoc(coalesce: coalesce) { state in
+        mutate(&state.cameraTransform)
+        if shouldOptIntoV2(state.cameraTransform) {
+          state.composition.layoutVersion = max(state.composition.layoutVersion ?? 2, 2)
+        }
+      }
+    }
+  }
+
+  private func commitBubblePlacement(_ bubble: CameraBubble, doc: EditorDocumentState, editingZoomTarget: Bool) {
+    let activeClip = activeCameraClip(in: doc)
+    let useSegment = cameraScopeIsSegment || (activeClip.flatMap { doc.cameraOverrides.override(for: $0) } != nil)
+    let applyMutation: (inout CameraTransform) -> Void = { cam in
+      if editingZoomTarget {
+        cam.zoomCoordination.zoomedX = bubble.x
+        cam.zoomCoordination.zoomedY = bubble.y
+      } else if cam.resolvedRestingLayout == .floating {
+        var next = cam.bubble ?? cam.savedFloatingBubble ?? bubble
+        next.x = bubble.x
+        next.y = bubble.y
+        cam.bubble = next
+      } else {
+        var next = cam.savedFloatingBubble ?? bubble
+        next.x = bubble.x
+        next.y = bubble.y
+        cam.savedFloatingBubble = next
+      }
+    }
+    if useSegment, let clip = activeClip {
+      updateDoc { state in
+        var cam = state.cameraOverrides.override(for: clip)?.transform ?? state.cameraTransform
+        applyMutation(&cam)
+        state.cameraOverrides.setOverride(cam, for: clip)
+      }
+    } else {
+      updateDoc { applyMutation(&$0.cameraTransform) }
+    }
+  }
+
+  private func nudgeActiveBubble(delta: CGSize, isRepeat: Bool, doc: EditorDocumentState, editingZoomTarget: Bool) {
+    guard let m = manifest else { return }
+    let effectiveCanvas = doc.composition.effectiveCanvasSize(original: m.capture.canvasSize)
+    let activeClip = activeCameraClip(in: doc)
+    let useSegment = cameraScopeIsSegment || (activeClip.flatMap { doc.cameraOverrides.override(for: $0) } != nil)
+    let applyMutation: (inout CameraTransform) -> Void = { cam in
+      let resting = cam.bubble ?? cam.savedFloatingBubble
+      guard let resting else { return }
+      let baseBubble = editingZoomTarget
+        ? CameraBubble(
+          size: cam.zoomCoordination.zoomedSize,
+          x: cam.zoomCoordination.zoomedX ?? resting.x,
+          y: cam.zoomCoordination.zoomedY ?? resting.y
+        )
+        : resting
+      let overlaySize = CameraPlacementGeometry.overlaySize(
+        for: baseBubble,
+        style: cam.overlayStyle,
+        sourceCrop: cam.sourceCrop,
+        cameraSourceSize: cameraNaturalSize,
+        in: effectiveCanvas
+      )
+      let nudged = CameraPlacementGeometry.nudgedBubble(
+        baseBubble,
+        deltaCanvasPixels: delta,
+        overlaySizeInCanvas: overlaySize,
+        in: effectiveCanvas
+      )
+      if editingZoomTarget {
+        cam.zoomCoordination.zoomedX = nudged.x
+        cam.zoomCoordination.zoomedY = nudged.y
+      } else if cam.resolvedRestingLayout == .floating {
+        cam.bubble = nudged
+      } else {
+        cam.savedFloatingBubble = nudged
+      }
+    }
+    if useSegment, let clip = activeClip {
+      updateDoc(coalesce: isRepeat) { state in
+        var cam = state.cameraOverrides.override(for: clip)?.transform ?? state.cameraTransform
+        applyMutation(&cam)
+        state.cameraOverrides.setOverride(cam, for: clip)
+      }
+    } else {
+      updateDoc(coalesce: isRepeat) { applyMutation(&$0.cameraTransform) }
+    }
+  }
+
+  private func loadCameraMetadata(manifest: ProjectManifest) {
+    if let screenURL = package.resolveRelative(manifest.tracks.screenRelativePath),
+      FileManager.default.fileExists(atPath: screenURL.path)
+    {
+      let fallbackSize = manifest.capture.canvasSize
+      Task {
+        let asset = AVURLAsset(url: screenURL)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first else { return }
+        let natural = (try? await track.load(.naturalSize)) ?? fallbackSize
+        let xform = (try? await track.load(.preferredTransform)) ?? .identity
+        let size = natural.applying(xform)
+        let resolved = CGSize(width: abs(size.width), height: abs(size.height))
+        if resolved.width > 0 && resolved.height > 0 {
+          await MainActor.run { self.screenNaturalSize = resolved }
+        }
+      }
+    }
+
+    guard manifest.capture.cameraEnabled,
+      let camURL = package.resolveRelative(manifest.tracks.cameraRelativePath),
+      FileManager.default.fileExists(atPath: camURL.path)
+    else { return }
+    Task {
+      let asset = AVURLAsset(url: camURL)
+      guard let track = try? await asset.loadTracks(withMediaType: .video).first else { return }
+      let natural = (try? await track.load(.naturalSize)) ?? CGSize(width: 1280, height: 720)
+      let xform = (try? await track.load(.preferredTransform)) ?? .identity
+      let size = natural.applying(xform)
+      let resolved = CGSize(width: abs(size.width), height: abs(size.height))
+      if resolved.width > 0 && resolved.height > 0 {
+        await MainActor.run { self.cameraNaturalSize = resolved }
+      }
+    }
+  }
+
+  private func loadCameraSourceFrame(manifest: ProjectManifest, doc: EditorDocumentState) {
+    guard manifest.capture.cameraEnabled,
+      let camURL = package.resolveRelative(manifest.tracks.cameraRelativePath),
+      FileManager.default.fileExists(atPath: camURL.path)
+    else { return }
+    let srcTime = doc.timeline.sourceTime(forOutputTime: playheadSeconds) ?? 0
+    cameraFrameTask?.cancel()
+    cameraFrameTask = Task {
+      let asset = AVURLAsset(url: camURL)
+      let generator = AVAssetImageGenerator(asset: asset)
+      generator.appliesPreferredTrackTransform = true
+      generator.maximumSize = CGSize(width: 1280, height: 720)
+      generator.requestedTimeToleranceBefore = CMTime(seconds: 0.25, preferredTimescale: 600)
+      generator.requestedTimeToleranceAfter = CMTime(seconds: 0.25, preferredTimescale: 600)
+      let time = CMTime(seconds: max(0, srcTime), preferredTimescale: 600)
+      if let result = try? await generator.image(at: time), !Task.isCancelled {
+        await MainActor.run {
+          self.cameraSourceFrame = result.image
+        }
+      }
+    }
+  }
+
   private func splitAtPlayhead() {
     deleteTarget = .clip
     timelineKeys.focus()
-    updateDoc { state in
+    updateDoc(splitOnly: true) { state in
       let timeline = state.timeline
       state.timeline.layers.split(selectedLayer, at: playheadSeconds, in: timeline)
     }
@@ -1246,52 +1723,195 @@ struct EditorView: View {
       !gaps.contains { $0.start <= sample.timestamp && sample.timestamp < $0.end }
     }.sorted { $0.timestamp < $1.timestamp }
     let mappedSubs = burnSubtitles ? mappedCaptions(doc) : SubtitleTrack()
+    let zoomsEnabled = doc.zoomsEnabled
     return FrameEvaluationCallbacks(
       sourceRanges: cmRanges,
       screenZoomAtOutputTime: { t in
         let click = manifest.highlightClicks == true ? mappedClicks.last(where: { $0.timestamp <= t && t - $0.timestamp < 0.38 }) : nil
-        return ScreenZoomCrop(normalizedRect: ZoomEvaluator.normalizedViewport(
-          at: t, segments: mappedZooms, clicks: mappedClicks, pointerPath: motion),
-          highlight: click?.normalizedPoint, intensity: click.map { 1 - (t - $0.timestamp) / 0.38 } ?? 0)
+        let rect = zoomsEnabled
+          ? ZoomEvaluator.normalizedViewport(at: t, segments: mappedZooms, clicks: mappedClicks, pointerPath: motion)
+          : CGRect(x: 0, y: 0, width: 1, height: 1)
+        return ScreenZoomCrop(
+          normalizedRect: rect,
+          highlight: click?.normalizedPoint,
+          intensity: click.map { 1 - (t - $0.timestamp) / 0.38 } ?? 0
+        )
       },
       subtitleAtOutputTime: { t in
         burnSubtitles ? LocalTranscriber.overlayFrame(from: mappedSubs, at: t) : nil
+      },
+      zoomStateAtOutputTime: { t in
+        zoomsEnabled
+          ? ZoomEvaluator.evaluate(at: t, segments: mappedZooms, clicks: mappedClicks, pointerPath: motion)
+          : .resting
       }
     )
   }
 
-  // Coalesce slider events and reuse the loaded tracks. Always start from the
-  // original instruction so successive changes never wrap a previous change.
-  private func scheduleCameraRefresh() {
-    guard cameraRefresh == nil else { return }
+  // Coalesce visual edits (camera drag, overrides, composition styling) and reuse the loaded tracks.
+  // Always derive from originalVideoComposition so successive updates never wrap previous instructions.
+  private func scheduleVisualRefresh() {
+    if cameraRefresh != nil {
+      pendingVisualRefresh = true
+      return
+    }
+    pendingVisualRefresh = false
     cameraRefresh = Task { @MainActor in
       do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
       cameraRefresh = nil
-      guard let item = player.currentItem, let transform = history?.current.cameraTransform,
-            let base = originalVideoComposition,
-            let instruction = base.instructions.first as? AutoFrameCompositionInstruction,
-            let updated = base.mutableCopy() as? AVMutableVideoComposition else {
-        rebuildPreviewPlayer()
-        return
+      applyVisualRefresh()
+      if pendingVisualRefresh {
+        pendingVisualRefresh = false
+        scheduleVisualRefresh()
       }
-      updated.instructions = [AutoFrameCompositionInstruction(
-        timeRange: instruction.timeRange, screenTrackID: instruction.screenTrackID,
-        cameraTrackID: instruction.cameraTrackID,
-        specProvider: { time in instruction.specProvider(time).reframed(transform) }
-      )]
-      item.videoComposition = updated
     }
+  }
+
+  private func applyVisualRefresh() {
+    guard let item = player.currentItem,
+          let doc = history?.current,
+          let m = manifest,
+          let base = originalVideoComposition,
+          let instruction = base.instructions.first as? AutoFrameCompositionInstruction,
+          let updated = base.mutableCopy() as? AVMutableVideoComposition else {
+      rebuildPreviewPlayer()
+      return
+    }
+    let renderSize = base.renderSize
+    let timeline = doc.timeline
+    let globalCam = doc.cameraTransform
+    let overrides = doc.cameraOverrides
+    let composition = doc.composition
+    let aspectPolicy = doc.aspectPolicy
+    let zoomsEnabled = doc.zoomsEnabled
+    let hasCamera = m.capture.cameraEnabled && instruction.cameraTrackID != nil
+    let splitLayout = try? FrameLayout(
+      canvas: renderSize,
+      orientation: m.capture.orientation,
+      screenFraction: m.capture.screenFraction,
+      cameraEnabled: hasCamera,
+      bubble: nil
+    )
+    let fullCanvasLayout = try? FrameLayout(
+      canvas: renderSize,
+      orientation: m.capture.orientation,
+      screenFraction: m.capture.screenFraction,
+      cameraEnabled: false
+    )
+    let evaluateZoom = previewZoom
+    let screenNatSize = screenNaturalSize
+    let camNatSize = cameraNaturalSize
+    let forcedBubble = liveDragBubble
+    let forcedZoomPreview = previewZoomedPosition
+    let pkgRootURL = package.rootURL
+
+    updated.instructions = [AutoFrameCompositionInstruction(
+      timeRange: instruction.timeRange,
+      screenTrackID: instruction.screenTrackID,
+      cameraTrackID: instruction.cameraTrackID,
+      specProvider: { time in
+        let baseSpec = instruction.specProvider(time)
+        let hideScreen = baseSpec.soloLayer == .camera
+        let hideCamera = baseSpec.soloLayer == .screen
+        var cam = overrides.resolvedTransform(atOutputTime: time, timeline: timeline, global: globalCam)
+        let effectiveZoom: ZoomFrameState = (zoomsEnabled && !hideScreen)
+          ? (evaluateZoom?(time) ?? .resting)
+          : .resting
+        var camOpacity = 1.0
+        let frameLayout: FrameLayout
+
+        if composition.isBalancedV2 {
+          if let dragged = forcedBubble {
+            let zoomedLayout = cam.zoomCoordination.resolvedZoomedLayout(resting: cam.resolvedRestingLayout)
+            let isEditingCustomZoom = zoomsEnabled
+              && cam.resolvedRestingLayout == .floating
+              && zoomedLayout == .floating
+              && cam.zoomCoordination.mode == .customZoomed
+              && (forcedZoomPreview || effectiveZoom.progress >= 0.5)
+            if isEditingCustomZoom {
+              cam.zoomCoordination.zoomedX = dragged.x
+              cam.zoomCoordination.zoomedY = dragged.y
+            } else if cam.resolvedRestingLayout == .floating {
+              cam.bubble = dragged
+            } else {
+              cam.savedFloatingBubble = dragged
+            }
+          }
+
+          let stage = StageLayoutSolver.solve(
+            canvasSize: renderSize,
+            stageRect: composition.stageRect(in: renderSize),
+            screenSourceSize: screenNatSize,
+            cameraSourceSize: camNatSize,
+            camera: cam,
+            cameraEnabled: hasCamera && !hideCamera,
+            screenHidden: hideScreen,
+            composition: composition,
+            zoomState: effectiveZoom,
+            zoomsEnabled: zoomsEnabled,
+            previewZoomTarget: forcedZoomPreview
+          )
+          // SceneCompositor evaluates StageLayoutSolver directly for balanced v2 compositions;
+          // pass neutral opacity 1.0 so stage.cameraOpacity is never squared in live preview.
+          camOpacity = 1.0
+          if let camRect = stage.cameraRect, let full = fullCanvasLayout, stage.cameraIsFloating {
+            frameLayout = full.withFloatingCamera(camRect, in: renderSize)
+          } else if hasCamera, let split = splitLayout {
+            frameLayout = split
+          } else if let full = fullCanvasLayout {
+            frameLayout = full
+          } else {
+            frameLayout = baseSpec.layout
+          }
+        } else if hasCamera, let full = fullCanvasLayout,
+           let coord = CameraPlacementGeometry.visibleOverlay(
+             camera: cam, zoom: effectiveZoom, screenHidden: hideScreen,
+             previewZoomTarget: forcedZoomPreview, cameraSourceSize: camNatSize, in: renderSize
+           ) {
+          let bubble = forcedBubble ?? coord.bubble
+          cam.bubble = bubble
+          camOpacity = coord.opacity
+          let rect = CameraPlacementGeometry.overlayFrame(
+            for: bubble, style: cam.overlayStyle, sourceCrop: cam.sourceCrop,
+            cameraSourceSize: camNatSize, in: renderSize
+          )
+          frameLayout = full.withFloatingCamera(rect, in: renderSize)
+        } else if hasCamera, let split = splitLayout {
+          frameLayout = split
+        } else if let full = fullCanvasLayout {
+          frameLayout = full
+        } else {
+          frameLayout = baseSpec.layout
+        }
+
+        return baseSpec.updatingVisuals(
+          layout: frameLayout,
+          cameraTransform: cam,
+          composition: composition,
+          aspectPolicy: aspectPolicy,
+          cameraOpacity: camOpacity,
+          packageRootURL: pkgRootURL,
+          zoomState: effectiveZoom,
+          zoomsEnabled: zoomsEnabled,
+          previewZoomTarget: forcedZoomPreview
+        )
+      }
+    )]
+    item.videoComposition = updated
   }
 
   private func rebuildPreviewPlayer() {
     cameraRefresh?.cancel()
     cameraRefresh = nil
+    pendingVisualRefresh = false
     originalVideoComposition = nil
     guard let m = manifest, let doc = history?.current else { return }
     captionPages = mappedCaptions(doc)
     let callbacks = makeCallbacks(manifest: m, doc: doc, burnSubtitles: false)
+    previewZoom = callbacks.zoomStateAtOutputTime
     previewTask?.cancel()
     previewTask = Task { @MainActor in
+      defer { if !Task.isCancelled { previewTask = nil } }
       do {
         try await Task.sleep(for: .milliseconds(65))
         let item = try await exportEngine.makePreviewPlayerItem(package: package, manifest: m, callbacks: callbacks)
@@ -1299,6 +1919,7 @@ struct EditorView: View {
         let savedTime = playheadSeconds
         originalVideoComposition = item.videoComposition
         player.replaceCurrentItem(with: item)
+        if previewZoomedPosition || liveDragBubble != nil { scheduleVisualRefresh() }
         await player.seek(to: CMTime(seconds: min(savedTime, doc.timeline.outputDuration), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         if !Task.isCancelled && isPlaying { player.play() }
       } catch {
@@ -1473,11 +2094,16 @@ struct EditorView: View {
   }
 }
 
+private final class NonInteractivePlayerView: AVPlayerView {
+  override var acceptsFirstResponder: Bool { false }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private struct AVPlayerViewRepresentable: NSViewRepresentable {
   let player: AVPlayer
 
   func makeNSView(context: Context) -> AVPlayerView {
-    let view = AVPlayerView()
+    let view = NonInteractivePlayerView()
     view.controlsStyle = .none
     view.player = player
     view.videoGravity = .resizeAspect

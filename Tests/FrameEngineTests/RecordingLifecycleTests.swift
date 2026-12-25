@@ -337,4 +337,105 @@ struct RecordingLifecycleTests {
     }
     #expect(!FileManager.default.fileExists(atPath: mismatchRoot.path))
   }
+
+  @Test("Picked Entire Screen on single display runs camera monitor during countdown only when countdown > 0 and camera enabled")
+  func pickedEntireScreenCountdownCameraMonitorPolicy() {
+    let withCountdown = RecordingPresentationPlan.make(
+      source: .entireScreen,
+      isPicked: true,
+      includeFloatingMonitor: false,
+      cameraEnabled: true,
+      countdownSeconds: 3,
+      captureDisplay: primary,
+      availableDisplays: [primary]
+    )
+    #expect(withCountdown.runsCameraMonitorDuringCountdown)
+    #expect(!withCountdown.runsCameraMonitorDuringCapture)
+
+    let noCountdown = RecordingPresentationPlan.make(
+      source: .entireScreen,
+      isPicked: true,
+      includeFloatingMonitor: false,
+      cameraEnabled: true,
+      countdownSeconds: 0,
+      captureDisplay: primary,
+      availableDisplays: [primary]
+    )
+    #expect(!noCountdown.runsCameraMonitorDuringCountdown)
+    #expect(!noCountdown.runsCameraMonitorDuringCapture)
+
+    let cameraDisabled = RecordingPresentationPlan.make(
+      source: .entireScreen,
+      isPicked: true,
+      includeFloatingMonitor: false,
+      cameraEnabled: false,
+      countdownSeconds: 3,
+      captureDisplay: primary,
+      availableDisplays: [primary]
+    )
+    #expect(!cameraDisabled.runsCameraMonitorDuringCountdown)
+    #expect(!cameraDisabled.runsCameraMonitorDuringCapture)
+  }
+
+  @Test("showsCameraInHUD enforces countdown preview, clean starting frame 1, on-demand recording reveal, and off states for stopping/idle/disabled camera")
+  func showsCameraInHUDPhaseAndRevealGating() {
+    let cleanSingleWithCountdown = RecordingPresentationPlan.make(
+      source: .entireScreen,
+      isPicked: true,
+      includeFloatingMonitor: false,
+      cameraEnabled: true,
+      countdownSeconds: 3,
+      captureDisplay: primary,
+      availableDisplays: [primary]
+    )
+
+    // Countdown shows camera monitor even on single-display clean picked Entire Screen.
+    #expect(cleanSingleWithCountdown.showsCameraInHUD(phase: .countdown(remaining: 3), cameraEnabled: true))
+    // Starting hides camera so frame 1 stays 100% clean.
+    #expect(!cleanSingleWithCountdown.showsCameraInHUD(phase: .starting, cameraEnabled: true))
+    // Recording hides camera by default and shows it only when revealed on demand.
+    #expect(!cleanSingleWithCountdown.showsCameraInHUD(phase: .recording(paused: false), cameraEnabled: true, hudRevealedOnDemand: false))
+    #expect(cleanSingleWithCountdown.showsCameraInHUD(phase: .recording(paused: false), cameraEnabled: true, hudRevealedOnDemand: true))
+    #expect(cleanSingleWithCountdown.showsCameraInHUD(phase: .recording(paused: true), cameraEnabled: true, hudRevealedOnDemand: true))
+    // Stopping and idle never show camera (even if HUD was previously revealed on demand).
+    #expect(!cleanSingleWithCountdown.showsCameraInHUD(phase: .stopping, cameraEnabled: true, hudRevealedOnDemand: false))
+    #expect(!cleanSingleWithCountdown.showsCameraInHUD(phase: .stopping, cameraEnabled: true, hudRevealedOnDemand: true))
+    #expect(!cleanSingleWithCountdown.showsCameraInHUD(phase: .idle, cameraEnabled: true, hudRevealedOnDemand: false))
+    #expect(!cleanSingleWithCountdown.showsCameraInHUD(phase: .idle, cameraEnabled: true, hudRevealedOnDemand: true))
+
+    // Disabled camera always returns false across every phase and reveal state.
+    let allPhases: [RecordingPhase] = [.idle, .countdown(remaining: 3), .starting, .recording(paused: false), .recording(paused: true), .stopping]
+    for phase in allPhases {
+      #expect(!cleanSingleWithCountdown.showsCameraInHUD(phase: phase, cameraEnabled: false, hudRevealedOnDemand: false))
+      #expect(!cleanSingleWithCountdown.showsCameraInHUD(phase: phase, cameraEnabled: false, hudRevealedOnDemand: true))
+    }
+
+    // Countdown == 0 disables countdown camera preview on single-display clean picked Entire Screen.
+    let cleanSingleNoCountdown = RecordingPresentationPlan.make(
+      source: .entireScreen,
+      isPicked: true,
+      includeFloatingMonitor: false,
+      cameraEnabled: true,
+      countdownSeconds: 0,
+      captureDisplay: primary,
+      availableDisplays: [primary]
+    )
+    #expect(!cleanSingleNoCountdown.showsCameraInHUD(phase: .countdown(remaining: 3), cameraEnabled: true))
+
+    // Direct Entire Screen shows camera through countdown/starting/recording and hides it during stopping/idle.
+    let directPlan = RecordingPresentationPlan.make(
+      source: .entireScreen,
+      isPicked: false,
+      includeFloatingMonitor: false,
+      cameraEnabled: true,
+      countdownSeconds: 3,
+      captureDisplay: primary,
+      availableDisplays: [primary]
+    )
+    #expect(directPlan.showsCameraInHUD(phase: .countdown(remaining: 3), cameraEnabled: true))
+    #expect(directPlan.showsCameraInHUD(phase: .starting, cameraEnabled: true))
+    #expect(directPlan.showsCameraInHUD(phase: .recording(paused: false), cameraEnabled: true))
+    #expect(!directPlan.showsCameraInHUD(phase: .stopping, cameraEnabled: true))
+    #expect(!directPlan.showsCameraInHUD(phase: .idle, cameraEnabled: true))
+  }
 }
